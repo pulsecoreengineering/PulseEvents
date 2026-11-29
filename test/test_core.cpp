@@ -360,6 +360,7 @@ static void test_isr_queue() {
 static SignalSlot* gSS;
 static void selfDisconnect() { trace += "self,"; gSS->disconnect(SIG_A, selfDisconnect); }
 static void addDuringDispatch() { trace += "adder,"; gSS->connect(SIG_A, hi, 9); }
+static void disconnectLo() { trace += "first,"; gSS->disconnect(SIG_A, lo); }
 
 static void test_modify_slots_during_dispatch() {
     printf("connect/disconnect from inside a slot is safe\n");
@@ -380,6 +381,12 @@ static void test_modify_slots_during_dispatch() {
     s2.disconnect(SIG_A, addDuringDispatch);         // stop adding more
     s2.emit(SIG_A); s2.update();
     CHECK(trace == "hi,");                           // and it was inserted in priority order
+
+    resetGlobals(); SignalSlot s3; gSS = &s3;
+    s3.connect(SIG_A, disconnectLo, 9);
+    s3.connect(SIG_A, lo, 1);
+    s3.emit(SIG_A); s3.update();
+    CHECK(trace == "first,");                        // a slot removed by an earlier slot does not run
 }
 
 static SignalSlot* gReset;

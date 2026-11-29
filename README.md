@@ -1,7 +1,7 @@
 # SignalSlot 4.0
 
 A tiny static event bus with a rules layer for microcontrollers. No heap, no STL, no virtual calls.
-Fits a 2 KB Arduino Uno (about 350 bytes of RAM in the default preset).
+Fits a 2 KB Arduino Uno (about 370 bytes of RAM in the default preset).
 
 Most embedded event libraries are plain publish/subscribe. SignalSlot also handles the things you
 usually hand-roll with `millis()`: debounce, rate limiting, "X only after Y", delayed and repeating
@@ -96,26 +96,26 @@ see `test/avr/measure.sh`. Flash is the library code for a representative progra
 
 | Preset (auto-selected) | Target | RAM | Flash |
 |---|---|---|---|
-| `SS_PRESET_TINY` | AVR up to 2.5 KB RAM: Uno, Nano, Pro Mini, Leonardo, ATtiny | **351 B** | ~4.7 KB |
-| `SS_PRESET_SMALL` | AVR up to 8 KB RAM: Mega 2560, Nano Every | 1,144 B | ~7.1 KB |
-| `SS_PRESET_LARGE` | Larger AVR, ESP32, ARM (32-bit) | 3,496 B (Cortex-M) | n/a |
+| `SS_PRESET_TINY` | AVR up to 2.5 KB RAM: Uno, Nano, Pro Mini, Leonardo, ATtiny | **368 B** | ~4.8 KB |
+| `SS_PRESET_SMALL` | AVR up to 8 KB RAM: Mega 2560, Nano Every | 1,185 B | ~7.2 KB |
+| `SS_PRESET_LARGE` | Larger AVR, ESP32, ARM (32-bit) | 3,500 B (Cortex-M) | n/a |
 
 On AVR the preset follows the chip's SRAM size. On parts with 1 KB of RAM or less (ATtiny85,
-ATmega8) the TINY preset still takes a large share, so trim the sizes below with build flags.
+ATmega8) the TINY preset's 368 B is a large share, so trim the sizes below with build flags.
 
 Uno preset, cost of each feature (turn off with `-DSS_ENABLE_X=0`):
 
 | Feature | RAM |
 |---|---|
-| Core only (all optional features off) | 121 B |
+| Core only (all optional features off) | 122 B |
 | Priorities | 12 B |
 | Debounce | 37 B |
-| Dependencies | 49 B |
-| Scheduling | 52 B |
+| Dependencies | 57 B |
+| Scheduling | 60 B |
 | Throttle / condition | 80 B |
 
 Off by default on Uno, cost if you turn them on: chains +23 B, recording +88 B, performance stats
-+49 B, slow-slot watch +8 B, hooks +4 B. Everything on: 523 B.
++49 B, slow-slot watch +8 B, hooks +4 B. Everything on: 540 B.
 
 Every size is a macro (`SS_MAX_SLOTS`, `SS_QUEUE_SIZE`, ...); override with a build flag. See
 `src/SignalSlotConfig.h`.

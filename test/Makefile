@@ -1,11 +1,18 @@
 CXX ?= g++
-FLAGS = -std=gnu++11 -Wall -Wextra -Wno-unused-parameter -g -fsanitize=address,undefined -I mock -I ../src
+
+# Any warning fails the build. The library also gets the conversion and
+# shadowing checks, so a value that does not fit its type (a 300000 ms
+# interval in a 16-bit field, say) stops the build instead of shipping.
+WARN     = -Wall -Wextra -Werror
+LIB_WARN = $(WARN) -Wconversion -Wshadow -Wundef -Wdouble-promotion
+FLAGS    = -std=gnu++11 -g -fsanitize=address,undefined -I mock -I ../src
 
 all: test_core
 	./test_core
 
 test_core: test_core.cpp ../src/SignalSlot.cpp ../src/SignalSlot.h ../src/SignalSlotConfig.h
-	$(CXX) $(FLAGS) test_core.cpp ../src/SignalSlot.cpp -o test_core
+	$(CXX) $(FLAGS) $(LIB_WARN) -c ../src/SignalSlot.cpp -o SignalSlot.o
+	$(CXX) $(FLAGS) $(WARN) test_core.cpp SignalSlot.o -o test_core
 
 clean:
-	rm -f test_core
+	rm -f test_core SignalSlot.o

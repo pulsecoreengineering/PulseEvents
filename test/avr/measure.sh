@@ -3,7 +3,7 @@
 # prints: RAM (bytes of the SignalSlot object) and flash (.text) for a representative program
 MCU=$1; LABEL=$2; shift 2
 D=$(dirname "$0")
-avr-g++ -mmcu=$MCU -Os -std=gnu++11 -DARDUINO_ARCH_AVR -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti \
+avr-g++ -mmcu=$MCU -Os -std=gnu++11 -Wall -Wextra -Wconversion -Werror -DARDUINO_ARCH_AVR -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti \
   -I "$D" -I "$D/../../src" "$@" "$D/main.cpp" "$D/../../src/SignalSlot.cpp" -Wl,--gc-sections -o /tmp/ss_$$.elf 2>/tmp/ss_err_$$.txt \
   || { echo "BUILD FAILED ($LABEL)"; head -20 /tmp/ss_err_$$.txt; exit 1; }
 HEX=$(avr-nm -S /tmp/ss_$$.elf | awk '$4=="ss"{print $2}')

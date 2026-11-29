@@ -38,5 +38,17 @@ for c in "${configs[@]}"; do
     printf 'ok    %-58s %s\n' "$label" "$result"
   fi
 done
+# A sketch compiled with other settings than the library must fail to link
+# (see the settings check at the end of SignalSlotConfig.h), not corrupt memory.
+printf '#include <Arduino.h>\n#include "SignalSlot.h"\nint main() { SignalSlot ss; ss.update(); }\n' > mismatch_check.cpp
+g++ -std=gnu++11 -I mock -I ../src -c ../src/SignalSlot.cpp -o SignalSlot.o
+if g++ -std=gnu++11 -DSS_MAX_SLOTS=4 -I mock -I ../src mismatch_check.cpp SignalSlot.o -o mismatch_check 2>mismatch_check.log; then
+  failed=1; echo "FAIL  mismatched settings linked without an error"
+elif grep -q SignalSlot_settings_differ_from_library mismatch_check.log; then
+  printf 'ok    %-58s %s\n' "(sketch and library built with different settings)" "link refused"
+else
+  failed=1; echo "FAIL  mismatched settings failed for another reason:"; sed 's/^/      /' mismatch_check.log | head -5
+fi
+rm -f mismatch_check.cpp mismatch_check mismatch_check.log
 make -s clean
 exit $failed

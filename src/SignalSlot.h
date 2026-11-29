@@ -77,7 +77,8 @@ typedef void (*SSAfterHook)(SignalId id, Arg arg);
 
 class SignalSlot {
 public:
-    SignalSlot();
+    // Calls the settings check first (see the end of SignalSlotConfig.h).
+    SignalSlot() { SS_CONFIG_CHECK(); init(); }
 
     // begin() exists for API familiarity (no hardware to init). reset() clears everything;
     // called from inside a slot, it waits until the current event has finished.

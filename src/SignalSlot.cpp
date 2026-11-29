@@ -46,7 +46,10 @@
 // ---------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------
-SignalSlot::SignalSlot() { init(); }   // not reset(): a local object's fields are garbage until cleared
+// The constructor (inline in SignalSlot.h) calls init(), not reset(): a local
+// object's fields are garbage until cleared. It first calls this, which only
+// links when the sketch was compiled with the same settings as this file.
+extern "C" void SS_CONFIG_CHECK() {}
 
 bool SignalSlot::begin() { return true; }   // no hardware to initialise; kept for API familiarity
 

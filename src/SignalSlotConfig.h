@@ -8,7 +8,10 @@
  *   -DSS_PRESET_LARGE    bigger AVR, ESP32 / ESP8266 / ARM / host tests
  *
  * Every SS_ENABLE_* and SS_MAX_* value below can be overridden with a build
- * flag (-DSS_MAX_SLOTS=24) or a #define before including SignalSlot.h.
+ * flag (-DSS_MAX_SLOTS=24) that reaches every file, or by editing this file.
+ * Do not #define them in your sketch before #include <SignalSlot.h>: the
+ * library's .cpp is compiled separately and would not see them. The check at
+ * the end of this file turns that mistake into a link error.
  * All names carry the SS_ prefix so they cannot collide with your own code.
  *
  * Author: Alex Gabriel Malisa
@@ -205,5 +208,28 @@
 #if SS_ENABLE_CHAINS && !SS_ENABLE_SCHEDULING
   #error "SS_ENABLE_CHAINS needs SS_ENABLE_SCHEDULING (chain delays use the scheduler)"
 #endif
+
+// ---------------------------------------------------------------
+// Settings check
+// ---------------------------------------------------------------
+// Your sketch and the library's .cpp are compiled separately. If they see
+// different sizes, they disagree about the layout of a SignalSlot object and
+// memory is corrupted at run time. SS_CONFIG_CHECK is a function whose name
+// holds every setting that changes the layout; the library defines it and each
+// SignalSlot constructor calls it. A mismatch fails the link with
+//   undefined reference to `SignalSlot_settings_differ_from_library_...'
+// Settings must be plain numbers for this to work (24, not (24) or 8*3).
+#define SS_CFG_JOIN2(a, b) a##_##b
+#define SS_CFG_JOIN(a, b)  SS_CFG_JOIN2(a, b)
+#define SS_CONFIG_CHECK \
+  SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN( \
+  SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN( \
+  SS_CFG_JOIN(SignalSlot_settings_differ_from_library, \
+  SS_ENABLE_PRIORITIES), SS_ENABLE_CONSTRAINTS), SS_ENABLE_DEBOUNCING), SS_ENABLE_DEPENDENCIES), \
+  SS_ENABLE_SCHEDULING), SS_ENABLE_CHAINS), SS_ENABLE_RECORDING), SS_ENABLE_PERFORMANCE), \
+  SS_ENABLE_SLOW_WATCH), SS_ENABLE_HOOKS), SS_MAX_SIGNALS), SS_MAX_SLOTS), SS_QUEUE_SIZE), \
+  SS_MAX_SCHEDULED), SS_MAX_DEBOUNCE), SS_MAX_DEPENDENCIES), SS_MAX_CHAINS), SS_MAX_CHAIN_LEN), \
+  SS_MAX_RECORDING)
+extern "C" void SS_CONFIG_CHECK();
 
 #endif // SIGNALSLOT_CONFIG_H

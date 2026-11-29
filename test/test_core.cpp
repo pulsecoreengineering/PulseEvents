@@ -76,7 +76,7 @@ static void test_payload_ctx_method_wildcard() {
     CHECK(lastArg == -42);
     CHECK(acc == 7);
     CHECK(c.total == 7);
-    CHECK(wildSeen.size() == 4);                     // wildcard now knows WHICH signal fired
+    CHECK(wildSeen.size() == 4);                     // wildcard is told WHICH signal fired
     CHECK(wildSeen[0] == SIG_A && wildSeen[1] == SIG_B && wildSeen[3] == SIG_C);
     Arg f = Arg::Float(2.5f); CHECK(f.f == 2.5f);
 
@@ -127,7 +127,7 @@ static void test_scheduler_reuse_and_handles() {
 }
 
 static void test_scheduler_full() {
-    printf("scheduler: full table reports instead of silently failing\n");
+    printf("scheduler: a full table is reported\n");
     resetGlobals(); SignalSlot ss; ss.setDiagnosticsCallback(onDiag);
     for (int i = 0; i < SS_MAX_SCHEDULED; i++) CHECK(ss.schedule(SIG_A, 1000) != SS_INVALID_HANDLE);
     CHECK(ss.schedule(SIG_A, 1000) == SS_INVALID_HANDLE);
@@ -168,7 +168,7 @@ static void test_long_intervals() {
     resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotA);
     ss.schedule(SIG_A, 1000, Arg(), true, 300000UL);     // 1 s, then every 5 minutes
     advance(ss, 301000, 1000);
-    CHECK(cntA == 2);                                // a 16-bit interval would wrap to 37.9 s
+    CHECK(cntA == 2);                                // at 1 s and 301 s
     advance(ss, 300000, 1000);
     CHECK(cntA == 3);
 
@@ -176,7 +176,7 @@ static void test_long_intervals() {
     s2.addEventDependency(SIG_B, SIG_A, 120000UL);   // 2 minute window
     s2.emit(SIG_A); s2.update();
     g_millis = 100000; s2.emit(SIG_B); s2.update();
-    CHECK(cntB == 1);                                // a 16-bit timeout would expire at 54.5 s
+    CHECK(cntB == 1);                                // still inside the 2 minute window
     g_millis = 121000; s2.emit(SIG_B); s2.update();
     CHECK(cntB == 1);                                // expired on time
 }
@@ -401,7 +401,7 @@ static void test_reset_inside_slot() {
     ss.emit(SIG_C); ss.update();
     CHECK(cntC == 1);                                // the bus still dispatches
     ss.emit(SIG_A); ss.update();
-    CHECK(trace == "reset,after,");                  // old connections are gone
+    CHECK(trace == "reset,after,");                  // connections made before the reset are gone
 }
 
 static void test_disconnect_variants() {
@@ -437,7 +437,7 @@ static void test_recording_playback() {
     cntA = 0; lastArg = -999;
     g_millis = 5000;
     CHECK(ss.startPlayback(1.0f));
-    ss.update();                                     // returns immediately (old playback blocked in delay())
+    ss.update();                                     // returns immediately: playback never blocks
     CHECK(cntA == 0 || cntA == 1);
     int before = cntA;
     g_millis = 5000; ss.update(); CHECK(cntA == before);

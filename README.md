@@ -1,4 +1,4 @@
-# SignalSlot 4.0
+# SignalSlot
 
 A tiny static event bus with a rules layer for microcontrollers. No heap, no STL, no virtual calls.
 Fits a 2 KB Arduino Uno (about 370 bytes of RAM in the default preset).
@@ -53,6 +53,7 @@ void loop() { ss.update(); }                         // dispatches everything
 | `connect(id, fn)` | `void fn(Arg)` |
 | `connectCtx(id, fn, ctx)` | `void fn(void* ctx, Arg)` |
 | `connectMethod<T,&T::m>(id, &obj)` | `void T::m(Arg)` |
+| `connectString(id, fn)` | `void fn(const char*)` (gets the `Arg::Str` payload) |
 | `connectAll(fn, ctx)` | `void fn(void* ctx, SignalId, Arg)` (wildcard, told which signal fired) |
 
 Higher priority runs first; equal priority runs in connect order. Connecting or disconnecting from
@@ -122,37 +123,13 @@ Every size is a macro (`SS_MAX_SLOTS`, `SS_QUEUE_SIZE`, ...); override with a bu
 
 ## Testing
 
-* `make -C test` builds and runs 186 checks on your PC (with AddressSanitizer and UBSan), using a
-  mock clock. It covers the rollover, queue, rules, scheduler, chains, recording and the compat layer.
+* `make -C test` builds and runs 174 checks on your PC (with AddressSanitizer and UBSan), using a
+  mock clock. It covers the rollover, queue, rules, scheduler, chains and recording.
 * `test/avr/measure.sh <mcu> <label> [-D...]` measures RAM/flash with avr-gcc.
 * CI (`.github/workflows/ci.yml`) runs the host tests and the AVR size checks, and compiles every
   example for Uno, Mega 2560, Nano Every, ESP32, ESP8266 and Raspberry Pi Pico, on every push and
   pull request.
 * The code has not been tested on physical hardware yet.
-
-## Migrating from v3 (AdvancedSignalSlot)
-
-Either keep your code and include `SignalSlotCompat.h` (string names still work; see the header for
-the few differences), or move to ids. What changed and why:
-
-| v3 problem | v4 |
-|---|---|
-| `streq` copied both names into 32-byte buffers: overflow on long names, garbage on RAM literals (AVR), slow | ids; no string compares |
-| `getFreeRAM()` did not link on ESP32 | portable (AVR, ESP, else returns 0) |
-| Sketch passed `"ready"` as a `uint16_t` timeout: did not compile | `addEventDependency(id, prereq, timeoutMs, consume)` |
-| Scheduler entries never freed; `scheduleEmission` silently failed after N one-shots | entries recycled, generation-checked handles, `SS_DIAG_SCHED_FULL` |
-| `now >= executeAt` broke at the 49-day `millis()` rollover | wrap-safe compares everywhere (tested across the wrap) |
-| First emit after boot blocked (timestamps started at 0); "debounce" was really a throttle | `setThrottle` passes the first emit; `setDebounce` is a true trailing debounce |
-| Event dependencies never expired unless a timeout was set, never consumed | `consume` flag, `unsatisfyDependency()` |
-| Blocked emissions could still mark prerequisites | blocked events do not count (documented, tested) |
-| Synchronous recursive emit: A->B->A overflows the stack; no ISR path | queued dispatch, depth guard, `emitFromISR()` |
-| Recording stored the parameter pointer (dangling); playback blocked in `delay()` | payload copied by value; non-blocking playback |
-| Wildcard slots were not told which signal fired, tied to the magic name `"wildcard"` | `connectAll(fn)` receives the id |
-| Slots were bare `void(*)()` | `Arg` payload, context pointer, member functions |
-| "Timeout detection" only measured after the slot returned | renamed `setSlowSlotThreshold`; honest: detect-only |
-| Plugin system was never called by `emitSignal`; used `String` | replaced by `setBeforeHook` / `setAfterHook` |
-| Unprefixed `MAX_SIGNALS` etc., inconsistent preset comments, `SS` macro | `SS_` prefix; `SS` macro only in the compat header |
-| Hard-coded licence key and checksum gate | removed; library is MIT |
 
 ## Known limits
 

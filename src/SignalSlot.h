@@ -1,7 +1,7 @@
 /*
  * SignalSlot.h - tiny static event bus + rules layer for microcontrollers
  *
- * v4.0
+ * Features:
  *   - signals are small integer ids (no string compares, no PROGMEM tricks)
  *   - emit() / emitFromISR() are queued; update() dispatches from loop()
  *   - slots can carry a context pointer (objects, state) and a typed payload

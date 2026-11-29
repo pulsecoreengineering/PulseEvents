@@ -1,5 +1,5 @@
 /*
- * Basic - machine + sensors demo, ported from the v3 example to SignalSlot v4
+ * Basic - machine + sensors demo
  *
  * Signals are plain enum ids. Rules (throttle, dependency, schedule) are set
  * up once; loop() just calls ss.update().
@@ -57,14 +57,13 @@ void setup() {
     // no rapid start/stop cycling
     ss.setThrottle(SIG_START, 1000);
     ss.setThrottle(SIG_STOP, 1000);
-    // idle ping every second; sensors every 3 s / 3.5 s (v3 scheduled these ONCE
-    // despite its comments saying "every"; here they really repeat)
+    // idle ping every second; sensors every 3 s / 3.5 s
     ss.schedule(SIG_IDLE, 1000, Arg(), true, 1000);
     ss.schedule(SIG_READ_TEMP, 2000, Arg(), true, 3000);
     ss.schedule(SIG_READ_HUM,  2500, Arg(), true, 3500);
     ss.setThrottle(SIG_READ_TEMP, 500);      // manual 't' presses can't spam the sensor
 
-    Serial.println(F("SignalSlot v4 ready. s/x/i/t/?"));
+    Serial.println(F("SignalSlot ready. s/x/i/t/?"));
 }
 
 void loop() {

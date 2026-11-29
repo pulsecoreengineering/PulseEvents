@@ -1,4 +1,4 @@
-// Host-side tests for SignalSlot v4.0.  Build + run:  make -C test
+// Host-side tests for SignalSlot.  Build + run:  make -C test
 #include <Arduino.h>
 #include <string>
 #include <vector>
@@ -57,6 +57,8 @@ struct Counter { int total; void onTick(Arg a) { total += a.i; } };
 static void ctxSlot(void* c, Arg a) { *static_cast<int*>(c) += a.i; }
 static std::vector<int> wildSeen;
 static void wildSlot(void*, SignalId id, Arg) { wildSeen.push_back(id); }
+static const char* lastStr;
+static void strSlot(const char* s) { lastStr = s; }
 
 static void test_payload_ctx_method_wildcard() {
     printf("payload, ctx pointer, member function, wildcard\n");
@@ -77,6 +79,11 @@ static void test_payload_ctx_method_wildcard() {
     CHECK(wildSeen.size() == 4);                     // wildcard now knows WHICH signal fired
     CHECK(wildSeen[0] == SIG_A && wildSeen[1] == SIG_B && wildSeen[3] == SIG_C);
     Arg f = Arg::Float(2.5f); CHECK(f.f == 2.5f);
+
+    SignalSlot s2; lastStr = nullptr;               // string payload slot
+    s2.connectString(SIG_A, strSlot);
+    s2.emit(SIG_A, Arg::Str("hi")); s2.update();
+    CHECK(lastStr != nullptr && strcmp(lastStr, "hi") == 0);
 }
 
 static void test_invalid_ids_and_pool_limits() {
@@ -92,7 +99,7 @@ static void test_invalid_ids_and_pool_limits() {
 }
 
 static void test_scheduler_reuse_and_handles() {
-    printf("scheduler: slot reuse (was: leaked forever), stale handles\n");
+    printf("scheduler: slot reuse, stale handles\n");
     resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotA);
     int scheduled = 0;
     for (int i = 0; i < 100; i++) {                  // 6x more one-shots than the table size
@@ -161,7 +168,7 @@ static void test_long_intervals() {
     resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotA);
     ss.schedule(SIG_A, 1000, Arg(), true, 300000UL);     // 1 s, then every 5 minutes
     advance(ss, 301000, 1000);
-    CHECK(cntA == 2);                                // a 16-bit interval wrapped to 37.9 s and fired 8 times
+    CHECK(cntA == 2);                                // a 16-bit interval would wrap to 37.9 s
     advance(ss, 300000, 1000);
     CHECK(cntA == 3);
 
@@ -169,7 +176,7 @@ static void test_long_intervals() {
     s2.addEventDependency(SIG_B, SIG_A, 120000UL);   // 2 minute window
     s2.emit(SIG_A); s2.update();
     g_millis = 100000; s2.emit(SIG_B); s2.update();
-    CHECK(cntB == 1);                                // a 16-bit timeout had already expired at 54.5 s
+    CHECK(cntB == 1);                                // a 16-bit timeout would expire at 54.5 s
     g_millis = 121000; s2.emit(SIG_B); s2.update();
     CHECK(cntB == 1);                                // expired on time
 }
@@ -180,7 +187,7 @@ static void test_throttle_boot_and_debounce() {
     ss.setThrottle(SIG_A, 1000);
     g_millis = 0;
     ss.emit(SIG_A); ss.update();
-    CHECK(cntA == 1);                                // old code blocked this (lastEmitted started at 0)
+    CHECK(cntA == 1);                                // first emit after boot passes the throttle
     g_millis = 500; ss.emit(SIG_A); ss.update();
     CHECK(cntA == 1);
     CHECK(ss.getBlockedCount(SIG_A) == 1);
@@ -225,7 +232,7 @@ static void test_dependencies() {
     ss.emit(SIG_B); ss.update(); CHECK(cntB == 0);   // prerequisite missing
     ss.emit(SIG_A); ss.update(); CHECK(cntA == 1);
     ss.emit(SIG_B); ss.update(); CHECK(cntB == 1);   // allowed once...
-    ss.emit(SIG_B); ss.update(); CHECK(cntB == 1);   // ...then used up (old code: unlocked forever)
+    ss.emit(SIG_B); ss.update(); CHECK(cntB == 1);   // ...then used up
     ss.emit(SIG_A); ss.update();
     ss.emit(SIG_B); ss.update(); CHECK(cntB == 2);
 
@@ -311,7 +318,7 @@ static void test_long_sequences() {
     for (intptr_t i = 0; i < 12; i++) ss.connectCtx((SignalId)i, seqStep, (void*)(i + 1));
     ss.emit(0);
     for (int i = 0; i < 5; i++) ss.update();
-    CHECK(seqSteps == 12);                           // stopped after 9 when one limit covered both cases
+    CHECK(seqSteps == 12);                           // the nesting limit (8) must not apply to queued hops
     CHECK(!sawDiag(SS_DIAG_CHAIN_DEPTH));
 
     resetGlobals(); SignalSlot s2; gSeq = &s2; s2.setDiagnosticsCallback(onDiag);
@@ -392,7 +399,7 @@ static void test_reset_inside_slot() {
     CHECK(ss.queuedEvents() == 0);
     ss.connect(SIG_C, slotC);
     ss.emit(SIG_C); ss.update();
-    CHECK(cntC == 1);                                // the bus still dispatches (was dead for good)
+    CHECK(cntC == 1);                                // the bus still dispatches
     ss.emit(SIG_A); ss.update();
     CHECK(trace == "reset,after,");                  // old connections are gone
 }
@@ -451,7 +458,7 @@ static bool beforeHook(SignalId id, Arg& a) { if (hookBlocked) return false; if 
 static void afterHook(SignalId, Arg) { afterCount++; }
 
 static void test_hooks() {
-    printf("before/after hooks (replaces the never-wired plugin system)\n");
+    printf("before/after hooks\n");
     resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotAArg);
     afterCount = 0; hookBlocked = false;
     ss.setBeforeHook(beforeHook); ss.setAfterHook(afterHook);
@@ -465,7 +472,7 @@ static void test_hooks() {
 static void slowSlot() { g_millis += 50; }
 
 static void test_slow_slot_watch() {
-    printf("slow-slot watch (detect-only, honestly named)\n");
+    printf("slow-slot watch (detect-only)\n");
     resetGlobals(); SignalSlot ss; ss.setDiagnosticsCallback(onDiag);
     ss.connect(SIG_A, slowSlot); ss.connect(SIG_B, slotB);
     ss.setSlowSlotThreshold(10);
@@ -490,10 +497,8 @@ static void test_perf_and_info() {
     Print out; ss.printSystemState(out);
     CHECK(out.buf.find("slots: 1/") != std::string::npos);
     CHECK(out.buf.find("#0: 1 slot(s)") != std::string::npos);
-    CHECK(SignalSlot::getFreeRAM() == 0);            // host: "unknown", and it links (old code didn't on ESP32)
+    CHECK(SignalSlot::getFreeRAM() == 0);            // host: "unknown"
 }
-
-void run_compat_tests();
 
 int main() {
     test_basic_priority_and_queue();
@@ -518,7 +523,6 @@ int main() {
     test_hooks();
     test_slow_slot_watch();
     test_perf_and_info();
-    run_compat_tests();
     printf("\n%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

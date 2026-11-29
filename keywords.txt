@@ -1,10 +1,10 @@
 SignalSlot	KEYWORD1
 Arg	KEYWORD1
 SignalId	KEYWORD1
-AdvancedSignalSlot	KEYWORD1
 connect	KEYWORD2
 connectCtx	KEYWORD2
 connectMethod	KEYWORD2
+connectString	KEYWORD2
 connectAll	KEYWORD2
 disconnect	KEYWORD2
 emit	KEYWORD2

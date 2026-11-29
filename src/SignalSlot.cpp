@@ -1,5 +1,5 @@
 /*
- * SignalSlot.cpp - implementation (v4.0)
+ * SignalSlot.cpp - implementation
  * Author: Alex Gabriel Malisa
  */
 #include "SignalSlot.h"

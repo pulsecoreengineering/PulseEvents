@@ -1,5 +1,5 @@
 /*
- * SignalSlotConfig.h - compile-time configuration (v4.0)
+ * SignalSlotConfig.h - compile-time configuration
  *
  * A preset is chosen automatically, or force one with a -D flag. On AVR the
  * choice follows the chip's SRAM size, so unlisted parts still get one that fits:

@@ -93,9 +93,12 @@ see `test/avr/measure.sh`. Flash is the library code for a representative progra
 
 | Preset (auto-selected) | Target | RAM | Flash |
 |---|---|---|---|
-| `SS_PRESET_TINY` | Uno / Nano / Pro Mini | **351 B** | ~4.7 KB |
-| `SS_PRESET_SMALL` | Mega 2560 | 1,144 B | ~7.1 KB |
-| `SS_PRESET_LARGE` | ESP32 / ARM (32-bit) | 3,496 B (Cortex-M) | n/a |
+| `SS_PRESET_TINY` | AVR up to 2.5 KB RAM: Uno, Nano, Pro Mini, Leonardo, ATtiny | **351 B** | ~4.7 KB |
+| `SS_PRESET_SMALL` | AVR up to 8 KB RAM: Mega 2560, Nano Every | 1,144 B | ~7.1 KB |
+| `SS_PRESET_LARGE` | Larger AVR, ESP32, ARM (32-bit) | 3,496 B (Cortex-M) | n/a |
+
+On AVR the preset follows the chip's SRAM size. On parts with 1 KB of RAM or less (ATtiny85,
+ATmega8) the TINY preset still takes a large share, so trim the sizes below with build flags.
 
 Uno preset, cost of each feature (turn off with `-DSS_ENABLE_X=0`):
 

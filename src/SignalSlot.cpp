@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------
 // Portable critical section (used ONLY around the event queue)
 // ---------------------------------------------------------------
-#if defined(ARDUINO_ARCH_AVR)
+#if defined(__AVR__)                    // classic AVR and megaAVR (Nano Every) alike
   #include <avr/io.h>
   #include <avr/interrupt.h>
   #define SS_CRIT_VAR   uint8_t ssSreg_
@@ -670,7 +670,7 @@ bool SignalSlot::getStats(SignalId id, uint16_t& fireCount, uint32_t& avgMicros)
 // ---------------------------------------------------------------
 // Info / printing
 // ---------------------------------------------------------------
-#if defined(ARDUINO_ARCH_AVR)
+#if defined(__AVR__)
 extern int __heap_start, *__brkval;
 uint32_t SignalSlot::getFreeRAM() {
     int v;

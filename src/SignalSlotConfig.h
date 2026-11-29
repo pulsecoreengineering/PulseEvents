@@ -1,10 +1,11 @@
 /*
  * SignalSlotConfig.h - compile-time configuration (v4.0)
  *
- * A preset is chosen automatically from the MCU, or force one with a -D flag:
- *   -DSS_PRESET_TINY     2 KB RAM  (Uno, Nano, Pro Mini)
- *   -DSS_PRESET_SMALL    8 KB RAM  (Mega 2560)
- *   -DSS_PRESET_LARGE    ESP32 / ESP8266 / ARM / host tests
+ * A preset is chosen automatically, or force one with a -D flag. On AVR the
+ * choice follows the chip's SRAM size, so unlisted parts still get one that fits:
+ *   -DSS_PRESET_TINY     AVR up to 2.5 KB RAM (Uno, Nano, Pro Mini, Leonardo, ATtiny)
+ *   -DSS_PRESET_SMALL    AVR up to 8 KB RAM   (Mega 2560, Nano Every, ATmega644)
+ *   -DSS_PRESET_LARGE    bigger AVR, ESP32 / ESP8266 / ARM / host tests
  *
  * Every SS_ENABLE_* and SS_MAX_* value below can be overridden with a build
  * flag (-DSS_MAX_SLOTS=24) or a #define before including SignalSlot.h.
@@ -18,11 +19,18 @@
 // ---------------------------------------------------------------
 // Preset auto-detection
 // ---------------------------------------------------------------
+#if defined(__AVR__)
+  #include <avr/io.h>                    // RAMSTART / RAMEND for this chip
+#endif
 #if !defined(SS_PRESET_TINY) && !defined(SS_PRESET_SMALL) && !defined(SS_PRESET_LARGE)
-  #if defined(__AVR_ATmega328P__) || defined(__AVR_ATmega328__) || defined(__AVR_ATmega168__) || defined(__AVR_ATmega32U4__)
-    #define SS_PRESET_TINY
-  #elif defined(__AVR_ATmega2560__) || defined(__AVR_ATmega1280__)
-    #define SS_PRESET_SMALL
+  #if defined(__AVR__)
+    #if defined(RAMSTART) && defined(RAMEND) && (RAMEND - RAMSTART + 1) > 8192
+      #define SS_PRESET_LARGE
+    #elif defined(RAMSTART) && defined(RAMEND) && (RAMEND - RAMSTART + 1) > 2560
+      #define SS_PRESET_SMALL
+    #else
+      #define SS_PRESET_TINY                 // up to 2.5 KB, or size unknown
+    #endif
   #else
     #define SS_PRESET_LARGE
   #endif

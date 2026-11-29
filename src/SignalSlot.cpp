@@ -13,7 +13,9 @@
   #include <avr/interrupt.h>
   #define SS_CRIT_VAR   uint8_t ssSreg_
   #define SS_ENTER()    do { ssSreg_ = SREG; cli(); } while (0)
-  #define SS_EXIT()     do { SREG = ssSreg_; } while (0)
+  // The barrier keeps the compiler from moving queue writes past the SREG
+  // restore (a volatile store alone does not order normal memory accesses).
+  #define SS_EXIT()     do { __asm__ volatile("" ::: "memory"); SREG = ssSreg_; } while (0)
 #elif defined(ESP32)
   static portMUX_TYPE ssMux_ = portMUX_INITIALIZER_UNLOCKED;
   #define SS_CRIT_VAR   uint8_t ssDummy_ = 0; (void)ssDummy_

@@ -17,12 +17,18 @@ static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "raise SS_MAX_SIGNALS (see SignalSlot
 
 SignalSlot ss;
 
+#ifdef LED_BUILTIN
+const uint8_t LED_PIN = LED_BUILTIN;
+#else
+const uint8_t LED_PIN = 13;              // board defines no built-in LED (e.g. generic ESP32): use yours
+#endif
+
 // ---------- slots ----------
 void startMachine() { Serial.println(F("  ** Machine STARTED")); }
 void idleMachine()  { Serial.println(F("  ** Machine IDLE")); }
 void stopMachine()  {
     Serial.println(F("  ** Machine STOPPED"));
-    digitalWrite(LED_BUILTIN, LOW);
+    digitalWrite(LED_PIN, LOW);
     ss.unsatisfyDependency(SIG_START);       // idle is blocked again until the next start
 }
 
@@ -40,7 +46,7 @@ void onDiag(uint8_t code, SignalId id, uint8_t detail) {
 
 void setup() {
     Serial.begin(115200);
-    pinMode(LED_BUILTIN, OUTPUT);
+    pinMode(LED_PIN, OUTPUT);
 
     ss.setDiagnosticsCallback(onDiag);
 

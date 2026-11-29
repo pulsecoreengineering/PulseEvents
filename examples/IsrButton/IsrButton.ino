@@ -13,6 +13,12 @@ enum Sig : SignalId { SIG_BUTTON, SIG_COUNT };
 
 SignalSlot ss;
 
+#ifdef LED_BUILTIN
+const uint8_t LED_PIN = LED_BUILTIN;
+#else
+const uint8_t LED_PIN = 13;              // board defines no built-in LED (e.g. generic ESP32): use yours
+#endif
+
 struct Led {
     uint8_t pin;
     bool    on;
@@ -25,7 +31,7 @@ struct Led {
         Serial.print(F("  (toggles: ")); Serial.print(toggles); Serial.println(')');
     }
 };
-Led led = { LED_BUILTIN, false, 0 };
+Led led = { LED_PIN, false, 0 };
 
 const uint8_t BUTTON_PIN = 2;
 

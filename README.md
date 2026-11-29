@@ -340,7 +340,7 @@ sketch. If a check fails, please report the output together with the name of you
 | Some events are lost | The queue was full. Check `ss.droppedEvents()`, call `update()` more often, or make `SS_QUEUE_SIZE` bigger. |
 | A signal never fires | A rule blocked it. `ss.getBlockedCount(SIG_X)` tells you how many times. |
 | `connect()` returns `false` | All slots are used (`SS_MAX_SLOTS`), or the signal number is too big (`SS_MAX_SIGNALS`, 8 on an Uno). |
-| Link error `SignalSlot_settings_differ_from_library_...` | A setting was `#define`d in the sketch. See [Settings](#settings-and-memory). |
+| Link error `SignalSlot_settings_differ_from_library<...>` | A setting was `#define`d in the sketch. See [Settings](#settings-and-memory). |
 
 To find out about problems as they happen, give SignalSlot a function to call:
 
@@ -404,7 +404,7 @@ ATmega8), even TINY takes a large share, so turn off what you do not need.
 
 Each feature has a switch (`SS_ENABLE_CHAINS`, `SS_ENABLE_RECORDING`, ...) and each size has a
 number (`SS_MAX_SIGNALS`, `SS_MAX_SLOTS`, `SS_QUEUE_SIZE`, ...). The full list is in
-`src/SignalSlotConfig.h`. Use plain numbers, like `24`.
+`src/SignalSlotConfig.h`.
 
 The setting must reach the library's own files, not only your sketch. In PlatformIO, use build
 flags:

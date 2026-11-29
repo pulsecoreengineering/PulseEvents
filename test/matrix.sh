@@ -49,6 +49,13 @@ elif grep -q SignalSlot_settings_differ_from_library mismatch_check.log; then
 else
   failed=1; echo "FAIL  mismatched settings failed for another reason:"; sed 's/^/      /' mismatch_check.log | head -5
 fi
+# The Arduino builder preprocesses sketches with -CC (comments kept inside macro
+# expansions) before it compiles them. Headers must survive that pass too.
+if g++ -std=gnu++11 -E -CC -I mock -I ../src mismatch_check.cpp -o /dev/null 2>mismatch_check.log; then
+  printf 'ok    %-58s %s\n' "(preprocessed with -CC, like the Arduino builder)" "no errors"
+else
+  failed=1; echo "FAIL  headers break under -CC preprocessing:"; sed 's/^/      /' mismatch_check.log | head -5
+fi
 rm -f mismatch_check.cpp mismatch_check mismatch_check.log
 make -s clean
 exit $failed

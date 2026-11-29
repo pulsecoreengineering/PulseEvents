@@ -47,9 +47,19 @@
 // Lifecycle
 // ---------------------------------------------------------------
 // The constructor (inline in SignalSlot.h) calls init(), not reset(): a local
-// object's fields are garbage until cleared. It first calls this, which only
-// links when the sketch was compiled with the same settings as this file.
-extern "C" void SS_CONFIG_CHECK() {}
+// object's fields are garbage until cleared. It first calls check(), which
+// exists only for the settings this file was compiled with, so a sketch built
+// with other settings fails to link.
+template <int A, int B, int C, int D, int E, int F, int G, int H, int I, int J,
+          int K, int L, int M, int N, int O, int P, int Q, int R, int S>
+void SignalSlot_settings_differ_from_library<A, B, C, D, E, F, G, H, I, J,
+                                             K, L, M, N, O, P, Q, R, S>::check() {}
+template struct SignalSlot_settings_differ_from_library<
+    SS_ENABLE_PRIORITIES, SS_ENABLE_CONSTRAINTS, SS_ENABLE_DEBOUNCING, SS_ENABLE_DEPENDENCIES,
+    SS_ENABLE_SCHEDULING, SS_ENABLE_CHAINS, SS_ENABLE_RECORDING, SS_ENABLE_PERFORMANCE,
+    SS_ENABLE_SLOW_WATCH, SS_ENABLE_HOOKS,
+    SS_MAX_SIGNALS, SS_MAX_SLOTS, SS_QUEUE_SIZE, SS_MAX_SCHEDULED, SS_MAX_DEBOUNCE,
+    SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING>;
 
 bool SignalSlot::begin() { return true; }   // no hardware to initialise; kept for API familiarity
 

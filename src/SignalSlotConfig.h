@@ -214,22 +214,24 @@
 // ---------------------------------------------------------------
 // Your sketch and the library's .cpp are compiled separately. If they see
 // different sizes, they disagree about the layout of a SignalSlot object and
-// memory is corrupted at run time. SS_CONFIG_CHECK is a function whose name
-// holds every setting that changes the layout; the library defines it and each
-// SignalSlot constructor calls it. A mismatch fails the link with
-//   undefined reference to `SignalSlot_settings_differ_from_library_...'
-// Settings must be plain numbers for this to work (24, not (24) or 8*3).
-#define SS_CFG_JOIN2(a, b) a##_##b
-#define SS_CFG_JOIN(a, b)  SS_CFG_JOIN2(a, b)
-#define SS_CONFIG_CHECK \
-  SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN( \
-  SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN(SS_CFG_JOIN( \
-  SS_CFG_JOIN(SignalSlot_settings_differ_from_library, \
-  SS_ENABLE_PRIORITIES), SS_ENABLE_CONSTRAINTS), SS_ENABLE_DEBOUNCING), SS_ENABLE_DEPENDENCIES), \
-  SS_ENABLE_SCHEDULING), SS_ENABLE_CHAINS), SS_ENABLE_RECORDING), SS_ENABLE_PERFORMANCE), \
-  SS_ENABLE_SLOW_WATCH), SS_ENABLE_HOOKS), SS_MAX_SIGNALS), SS_MAX_SLOTS), SS_QUEUE_SIZE), \
-  SS_MAX_SCHEDULED), SS_MAX_DEBOUNCE), SS_MAX_DEPENDENCIES), SS_MAX_CHAINS), SS_MAX_CHAIN_LEN), \
-  SS_MAX_RECORDING)
-extern "C" void SS_CONFIG_CHECK();
+// memory is corrupted at run time. The settings that change the layout are the
+// template arguments below. Each SignalSlot constructor calls check(), which the
+// library compiles only for its own settings, so a mismatch fails the link with
+//   undefined reference to `SignalSlot_settings_differ_from_library<...>::check()'
+// (Template arguments, not a pasted macro name: the Arduino builder preprocesses
+// sketches with comments kept, which breaks token pasting.)
+template <int Priorities, int Constraints, int Debouncing, int Dependencies, int Scheduling,
+          int Chains, int Recording, int Performance, int SlowWatch, int Hooks,
+          int MaxSignals, int MaxSlots, int QueueSize, int MaxScheduled, int MaxDebounce,
+          int MaxDependencies, int MaxChains, int MaxChainLen, int MaxRecording>
+struct SignalSlot_settings_differ_from_library {
+    static void check();
+};
+typedef SignalSlot_settings_differ_from_library<
+    SS_ENABLE_PRIORITIES, SS_ENABLE_CONSTRAINTS, SS_ENABLE_DEBOUNCING, SS_ENABLE_DEPENDENCIES,
+    SS_ENABLE_SCHEDULING, SS_ENABLE_CHAINS, SS_ENABLE_RECORDING, SS_ENABLE_PERFORMANCE,
+    SS_ENABLE_SLOW_WATCH, SS_ENABLE_HOOKS,
+    SS_MAX_SIGNALS, SS_MAX_SLOTS, SS_QUEUE_SIZE, SS_MAX_SCHEDULED, SS_MAX_DEBOUNCE,
+    SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING> SSSettingsCheck;
 
 #endif // SIGNALSLOT_CONFIG_H

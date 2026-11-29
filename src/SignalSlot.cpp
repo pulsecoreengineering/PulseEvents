@@ -239,6 +239,8 @@ bool SignalSlot::emitFromISR(SignalId id, Arg arg) {
 
 bool SignalSlot::emitNow(SignalId id, Arg arg) {
     if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return false; }
+    // Only synchronous nesting grows the stack, so it gets its own, tighter limit.
+    if (dispatchLevel > SS_MAX_NESTING) { diag(SS_DIAG_CHAIN_DEPTH, id, dispatchLevel); return false; }
     process(id, arg, dispatchLevel ? (uint8_t)(curDepth + 1) : 0, false);
     return true;                                  // true = id valid (rules may still have blocked it)
 }
@@ -268,7 +270,7 @@ void SignalSlot::update() {
 // it does not satisfy prerequisites, trigger chains, or get recorded.
 void SignalSlot::process(SignalId id, Arg arg, uint8_t depth, bool fromDebounce) {
     if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return; }
-    if (depth > SS_MAX_CHAIN_DEPTH) { diag(SS_DIAG_CHAIN_DEPTH, id, depth); return; }
+    if (depth > SS_MAX_CHAIN_DEPTH) { diag(SS_DIAG_CHAIN_DEPTH, id, depth); return; }   // cycle guard
     uint32_t now = SS_MILLIS();
 
 #if SS_ENABLE_HOOKS

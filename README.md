@@ -37,7 +37,11 @@ void loop() { ss.update(); }                         // dispatches everything
 * `emit()` and `emitFromISR()` put the event in a ring buffer. `update()` (call it from `loop()`)
   runs the scheduler, debounce and playback, then dispatches up to `SS_MAX_EVENTS_PER_UPDATE` events.
   Slots therefore never run in interrupt context, and emit-inside-a-slot cannot overflow the stack.
-* `emitNow()` is the synchronous version (main context only). Nesting is depth-limited.
+* `emitNow()` is the synchronous version (main context only). Nesting stops at `SS_MAX_NESTING`
+  (default 8) levels, since every level uses stack.
+* Emits caused by one event (a slot emits B, B's slot emits C, ...) are cut off after
+  `SS_MAX_CHAIN_DEPTH` hops (default 32) with `SS_DIAG_CHAIN_DEPTH`, which stops accidental
+  A->B->A cycles. Queued hops use no stack. A scheduled emit starts a fresh count.
 * A payload (`Arg`, 4 bytes: int, uint, float, string pointer or pointer) is copied into the queue, so
   it can never dangle. `Arg::Str` / `Arg::Ptr` point at memory you keep alive.
 

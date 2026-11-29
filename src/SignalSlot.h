@@ -51,7 +51,7 @@ union Arg {
 // (Codes, not strings, so diagnostics cost zero RAM.)
 enum SSDiag {
     SS_DIAG_QUEUE_FULL   = 1,   // event dropped, queue full           (detail = 0)
-    SS_DIAG_CHAIN_DEPTH  = 2,   // emit->emit cycle cut off            (detail = depth)
+    SS_DIAG_CHAIN_DEPTH  = 2,   // emit->emit cycle or emitNow nesting cut off (detail = hops or nesting level)
     SS_DIAG_SLOW_SLOT    = 3,   // slot ran longer than threshold      (detail = ms, clamped to 255)
     SS_DIAG_BAD_SIGNAL   = 4,   // id >= SS_MAX_SIGNALS
     SS_DIAG_POOL_FULL    = 5,   // slot / dependency / chain / debounce pool is full
@@ -102,6 +102,7 @@ public:
     bool emit(SignalId id, Arg arg = Arg());               // queued. main context.
     bool emitFromISR(SignalId id, Arg arg = Arg());        // queued. safe inside an ISR.
     bool emitNow(SignalId id, Arg arg = Arg());            // synchronous. main context only.
+                                                           // false if nested deeper than SS_MAX_NESTING.
 
     // Run from loop(): services scheduler/debounce/playback, then dispatches
     // up to SS_MAX_EVENTS_PER_UPDATE queued events.

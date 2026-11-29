@@ -162,7 +162,10 @@
   #define SS_DEFAULT_PRIORITY  5                       // higher runs first
 #endif
 #ifndef SS_MAX_CHAIN_DEPTH
-  #define SS_MAX_CHAIN_DEPTH   8                       // emit->emit->... cycle guard
+  #define SS_MAX_CHAIN_DEPTH   32                      // emit->emit->... hops before a cycle is cut off
+#endif
+#ifndef SS_MAX_NESTING
+  #define SS_MAX_NESTING       8                       // emitNow() recursion depth (stack guard)
 #endif
 #ifndef SS_MAX_EVENTS_PER_UPDATE
   #define SS_MAX_EVENTS_PER_UPDATE 16                  // keeps update() from starving loop()
@@ -184,6 +187,9 @@
 #endif
 #if SS_MAX_SLOTS > 250 || SS_QUEUE_SIZE > 250 || SS_MAX_SCHEDULED > 250
   #error "SS_MAX_SLOTS, SS_QUEUE_SIZE and SS_MAX_SCHEDULED must be <= 250"
+#endif
+#if SS_MAX_CHAIN_DEPTH > 254 || SS_MAX_NESTING > 254
+  #error "SS_MAX_CHAIN_DEPTH and SS_MAX_NESTING must be <= 254"
 #endif
 #if SS_QUEUE_SIZE < 2
   #error "SS_QUEUE_SIZE must be at least 2"

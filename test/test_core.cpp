@@ -296,8 +296,31 @@ static void test_chain_cycles_and_recursion() {
     struct R { static void self() { cntA++; pS2->emitNow(SIG_A); } };
     s2.connect(SIG_A, R::self);
     s2.emitNow(SIG_A);
+    CHECK(cntA == SS_MAX_NESTING + 1);               // the stack guard, not the hop limit
+    CHECK(sawDiag(SS_DIAG_CHAIN_DEPTH));
+}
+
+static SignalSlot* gSeq;
+static int seqSteps;
+static void seqStep(void* next, Arg) { seqSteps++; if ((intptr_t)next < 12) gSeq->emit((SignalId)(intptr_t)next); }
+static void selfEmit() { cntA++; gSeq->emit(SIG_A); }
+
+static void test_long_sequences() {
+    printf("long emit sequences run to the end, queued cycles are still cut off\n");
+    resetGlobals(); SignalSlot ss; gSeq = &ss; seqSteps = 0; ss.setDiagnosticsCallback(onDiag);
+    for (intptr_t i = 0; i < 12; i++) ss.connectCtx((SignalId)i, seqStep, (void*)(i + 1));
+    ss.emit(0);
+    for (int i = 0; i < 5; i++) ss.update();
+    CHECK(seqSteps == 12);                           // stopped after 9 when one limit covered both cases
+    CHECK(!sawDiag(SS_DIAG_CHAIN_DEPTH));
+
+    resetGlobals(); SignalSlot s2; gSeq = &s2; s2.setDiagnosticsCallback(onDiag);
+    s2.connect(SIG_A, selfEmit);
+    s2.emit(SIG_A);
+    for (int i = 0; i < 50; i++) s2.update();
     CHECK(cntA == SS_MAX_CHAIN_DEPTH + 1);
     CHECK(sawDiag(SS_DIAG_CHAIN_DEPTH));
+    CHECK(s2.queuedEvents() == 0);
 }
 
 static void test_delayed_chain() {
@@ -463,6 +486,7 @@ int main() {
     test_dependencies();
     test_blocked_events_dont_trigger_chains();
     test_chain_cycles_and_recursion();
+    test_long_sequences();
     test_delayed_chain();
     test_isr_queue();
     test_modify_slots_during_dispatch();

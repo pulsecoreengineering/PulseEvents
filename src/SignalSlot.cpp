@@ -433,13 +433,13 @@ void SignalSlot::serviceDebounce(uint32_t now) {
 // Dependencies
 // ---------------------------------------------------------------
 #if SS_ENABLE_DEPENDENCIES
-static inline bool depEventPart(uint8_t& flags, uint32_t metAt, uint16_t timeout, uint32_t now, uint8_t metBit) {
+static inline bool depEventPart(uint8_t& flags, uint32_t metAt, uint32_t timeout, uint32_t now, uint8_t metBit) {
     bool met = (flags & metBit) != 0;
     if (met && timeout && (uint32_t)(now - metAt) > timeout) { flags &= (uint8_t)~metBit; met = false; }
     return met;
 }
 
-bool SignalSlot::addEventDependency(SignalId id, SignalId prereq, uint16_t timeoutMs, bool consume) {
+bool SignalSlot::addEventDependency(SignalId id, SignalId prereq, uint32_t timeoutMs, bool consume) {
     if (id >= SS_MAX_SIGNALS || prereq >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return false; }
     if (depCount >= SS_MAX_DEPENDENCIES) { diag(SS_DIAG_POOL_FULL, id, 0); return false; }
     Dep& d = deps[depCount++];
@@ -458,7 +458,7 @@ bool SignalSlot::addStateDependency(SignalId id, bool (*cond)()) {
     return true;
 }
 
-bool SignalSlot::addHybridDependency(SignalId id, SignalId prereq, bool (*cond)(), uint16_t timeoutMs, bool consume) {
+bool SignalSlot::addHybridDependency(SignalId id, SignalId prereq, bool (*cond)(), uint32_t timeoutMs, bool consume) {
     if (id >= SS_MAX_SIGNALS || prereq >= SS_MAX_SIGNALS || !cond) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return false; }
     if (depCount >= SS_MAX_DEPENDENCIES) { diag(SS_DIAG_POOL_FULL, id, 0); return false; }
     Dep& d = deps[depCount++];
@@ -517,7 +517,7 @@ bool SignalSlot::areDependenciesMet(SignalId id) {
 // Scheduler
 // ---------------------------------------------------------------
 #if SS_ENABLE_SCHEDULING
-SchedHandle SignalSlot::schedule(SignalId id, uint32_t delayMs, Arg arg, bool repeat, uint16_t intervalMs) {
+SchedHandle SignalSlot::schedule(SignalId id, uint32_t delayMs, Arg arg, bool repeat, uint32_t intervalMs) {
     if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return SS_INVALID_HANDLE; }
     for (uint8_t i = 0; i < SS_MAX_SCHEDULED; i++) {
         if (!(sched[i].flags & SCHED_ACTIVE)) {               // finished entries are recycled here

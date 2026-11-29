@@ -130,20 +130,20 @@ public:
     // "id may only fire after prereq has fired".
     //   timeoutMs : prerequisite expires this long after it fired (0 = never)
     //   consume   : the prerequisite is used up each time `id` fires
-    bool addEventDependency(SignalId id, SignalId prereq, uint16_t timeoutMs = 0, bool consume = false);
+    bool addEventDependency(SignalId id, SignalId prereq, uint32_t timeoutMs = 0, bool consume = false);
     // "id may only fire while cond() is true".
     bool addStateDependency(SignalId id, bool (*cond)());
     // both of the above
-    bool addHybridDependency(SignalId id, SignalId prereq, bool (*cond)(), uint16_t timeoutMs = 0, bool consume = false);
+    bool addHybridDependency(SignalId id, SignalId prereq, bool (*cond)(), uint32_t timeoutMs = 0, bool consume = false);
     void satisfyDependency(SignalId prereq);               // manually mark prereq as having fired
     void unsatisfyDependency(SignalId prereq);             // manually reset it
     bool areDependenciesMet(SignalId id);
 #endif
 
 #if SS_ENABLE_SCHEDULING
-    // Emit `id` after delayMs (<= ~24 days). Returns a handle or SS_INVALID_HANDLE.
-    // Finished one-shot entries are recycled automatically.
-    SchedHandle schedule(SignalId id, uint32_t delayMs, Arg arg = Arg(), bool repeat = false, uint16_t intervalMs = 0);
+    // Emit `id` after delayMs, then (with repeat) every intervalMs. Both <= ~24 days.
+    // Returns a handle or SS_INVALID_HANDLE. Finished one-shot entries are recycled.
+    SchedHandle schedule(SignalId id, uint32_t delayMs, Arg arg = Arg(), bool repeat = false, uint32_t intervalMs = 0);
     bool cancel(SchedHandle h);
     uint8_t cancelAll(SignalId id);                        // returns how many were cancelled
 #endif
@@ -234,7 +234,7 @@ private:
 #endif
 
 #if SS_ENABLE_SCHEDULING
-    struct Sched { uint32_t due; Arg arg; uint16_t interval; SignalId sig; uint8_t gen; uint8_t flags; };
+    struct Sched { uint32_t due; uint32_t interval; Arg arg; SignalId sig; uint8_t gen; uint8_t flags; };
     enum { SCHED_ACTIVE = 1, SCHED_REPEAT = 2 };
 #endif
 #if SS_ENABLE_DEBOUNCING
@@ -243,7 +243,7 @@ private:
 #if SS_ENABLE_DEPENDENCIES
     enum { DEP_EVENT = 0, DEP_STATE, DEP_HYBRID };
     enum { DEP_MET = 1, DEP_CONSUME = 2 };
-    struct Dep { uint32_t metAt; uint16_t timeout; bool (*cond)(); SignalId sig; SignalId prereq; uint8_t type; uint8_t flags; };
+    struct Dep { uint32_t metAt; uint32_t timeout; bool (*cond)(); SignalId sig; SignalId prereq; uint8_t type; uint8_t flags; };
 #endif
 #if SS_ENABLE_CHAINS
     struct Chain { SignalId trigger; uint8_t count; SignalId sigs[SS_MAX_CHAIN_LEN]; uint16_t delays[SS_MAX_CHAIN_LEN]; };

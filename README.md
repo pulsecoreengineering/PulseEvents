@@ -143,7 +143,8 @@ the few differences), or move to ids. What changed and why:
 
 ## Known limits
 
-* Delays and intervals are valid up to about 24 days (wrap-safe compare is 31-bit).
+* Scheduler delays and intervals, and dependency timeouts, are valid up to about 24 days (wrap-safe
+  compare is 31-bit). Throttle, debounce and chain step delays are 16-bit: at most 65,535 ms.
 * A slot cannot be interrupted; a blocking slot blocks everything. Keep slots short.
 * One shared slot pool: `SS_MAX_SLOTS` total, not per signal.
 * Signals are fixed at compile time (`SS_MAX_SIGNALS`, ids 0..249).

@@ -156,6 +156,24 @@ static void test_millis_rollover() {
     CHECK(cntA == 2);
 }
 
+static void test_long_intervals() {
+    printf("repeat intervals and dependency timeouts longer than 65 s\n");
+    resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotA);
+    ss.schedule(SIG_A, 1000, Arg(), true, 300000UL);     // 1 s, then every 5 minutes
+    advance(ss, 301000, 1000);
+    CHECK(cntA == 2);                                // a 16-bit interval wrapped to 37.9 s and fired 8 times
+    advance(ss, 300000, 1000);
+    CHECK(cntA == 3);
+
+    resetGlobals(); SignalSlot s2; s2.connect(SIG_A, slotA); s2.connect(SIG_B, slotB);
+    s2.addEventDependency(SIG_B, SIG_A, 120000UL);   // 2 minute window
+    s2.emit(SIG_A); s2.update();
+    g_millis = 100000; s2.emit(SIG_B); s2.update();
+    CHECK(cntB == 1);                                // a 16-bit timeout had already expired at 54.5 s
+    g_millis = 121000; s2.emit(SIG_B); s2.update();
+    CHECK(cntB == 1);                                // expired on time
+}
+
 static void test_throttle_boot_and_debounce() {
     printf("throttle (first emit passes at boot) + true trailing debounce\n");
     resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotA);
@@ -439,6 +457,7 @@ int main() {
     test_scheduler_reuse_and_handles();
     test_scheduler_full();
     test_millis_rollover();
+    test_long_intervals();
     test_throttle_boot_and_debounce();
     test_condition_and_state_dependency();
     test_dependencies();

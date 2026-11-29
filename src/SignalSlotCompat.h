@@ -89,19 +89,19 @@ public:
     void clearDebounce(const char* n)                                       { SignalSlot::setThrottle(idOf(n), 0); }
 #endif
 #if SS_ENABLE_SCHEDULING
-    bool scheduleEmission(const char* n, unsigned long delayMs, bool repeat = false, uint16_t intervalMs = 0) {
+    bool scheduleEmission(const char* n, unsigned long delayMs, bool repeat = false, uint32_t intervalMs = 0) {
         return SignalSlot::schedule(idOf(n), delayMs, Arg(), repeat, intervalMs) != SS_INVALID_HANDLE;
     }
     void processScheduledEmissions()                                        { SignalSlot::update(); }
 #endif
 #if SS_ENABLE_DEPENDENCIES
-    bool addEventDependency(const char* n, const char* prereq, uint16_t timeoutMs = 0) {
+    bool addEventDependency(const char* n, const char* prereq, uint32_t timeoutMs = 0) {
         return SignalSlot::addEventDependency(idOf(n), idOf(prereq), timeoutMs);
     }
     bool addStateDependency(const char* n, bool (*cond)(), const char* /*conditionName*/) {
         return SignalSlot::addStateDependency(idOf(n), cond);
     }
-    bool addHybridDependency(const char* n, const char* prereq, bool (*cond)(), const char* /*conditionName*/, uint16_t timeoutMs = 0) {
+    bool addHybridDependency(const char* n, const char* prereq, bool (*cond)(), const char* /*conditionName*/, uint32_t timeoutMs = 0) {
         return SignalSlot::addHybridDependency(idOf(n), idOf(prereq), cond, timeoutMs);
     }
     void satisfyDependency(const char* prereq)                              { SignalSlot::satisfyDependency(idOf(prereq)); }

@@ -606,6 +606,8 @@ static void test_perf_and_info() {
     CHECK(SignalSlot::getFreeRAM() == 0);            // host: "unknown"
 }
 
+void run_stress_tests();
+
 int main() {
     test_basic_priority_and_queue();
     test_payload_ctx_method_wildcard();
@@ -629,6 +631,7 @@ int main() {
     test_hooks();
     test_slow_slot_watch();
     test_perf_and_info();
+    run_stress_tests();
     printf("\n%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

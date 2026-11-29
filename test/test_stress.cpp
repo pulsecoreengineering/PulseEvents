@@ -1,0 +1,125 @@
+// Randomized stress test. Each seed runs a few thousand random operations,
+// many of them from inside slots, under ASan and UBSan. It checks that nothing
+// crashes or corrupts memory, that the queue never holds more than its size,
+// and that the bus still dispatches when the run is over. Seeds are fixed, so a
+// failure always reproduces.
+#include <Arduino.h>
+#include <stdio.h>
+#include "SignalSlot.h"
+
+extern uint32_t g_millis;
+extern int g_fail, g_checks;
+#define CHECK(cond) do { g_checks++; if (!(cond)) { g_fail++; printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); } } while (0)
+
+namespace {
+
+uint32_t rngState;
+uint32_t rnd(uint32_t n) { rngState = rngState * 1664525u + 1013904223u; return (rngState >> 8) % n; }
+
+SignalSlot* S;
+bool quiet;                       // true: slots stop taking random actions
+unsigned fires;
+SchedHandle handles[8];
+
+SignalId anyId() { return (SignalId)rnd(SS_MAX_SIGNALS + 2); }   // includes invalid ids
+uint8_t anyPrio() { return (uint8_t)rnd(10); }
+
+void act(bool inSlot);
+void slotPlain()                     { fires++; if (!quiet && rnd(4) == 0) act(true); }
+void slotArg(Arg)                    { fires++; if (!quiet && rnd(4) == 0) act(true); }
+void slotCtx(void*, Arg)             { fires++; if (!quiet && rnd(4) == 0) act(true); }
+void slotAll(void*, SignalId, Arg)   { fires++; }
+__attribute__((unused)) bool coin()  { return rnd(2) == 0; }
+
+void act(bool inSlot) {
+    switch (rnd(16)) {
+        case 0:  S->emit(anyId(), Arg::Int((int32_t)rnd(1000))); break;
+        case 1:  S->emitNow(anyId()); break;
+        case 2:  S->emitFromISR(anyId(), Arg::Uint(rnd(1000))); break;
+        case 3:  S->connect(anyId(), slotPlain, anyPrio()); break;
+        case 4:  S->connect(anyId(), slotArg, anyPrio()); break;
+        case 5:  S->connectCtx(anyId(), slotCtx, nullptr, anyPrio()); break;
+        case 6:  if (rnd(8) == 0) S->connectAll(slotAll); else S->disconnect(anyId(), slotPlain); break;
+        case 7:  S->disconnect(anyId()); break;
+#if SS_ENABLE_SCHEDULING
+        case 8:  handles[rnd(8)] = S->schedule(anyId(), rnd(500), Arg(), rnd(4) == 0, rnd(300)); break;
+        case 9:  if (rnd(2)) S->cancel(handles[rnd(8)]); else S->cancelAll(anyId()); break;
+#endif
+#if SS_ENABLE_CONSTRAINTS
+        case 10: if (rnd(2)) S->setThrottle(anyId(), (uint16_t)rnd(200)); else S->setCondition(anyId(), rnd(3) ? nullptr : coin); break;
+#endif
+#if SS_ENABLE_DEBOUNCING
+        case 11: S->setDebounce(anyId(), (uint16_t)rnd(150)); break;
+#endif
+#if SS_ENABLE_DEPENDENCIES
+        case 12: switch (rnd(4)) {
+                     case 0:  S->addEventDependency(anyId(), anyId(), rnd(300), rnd(2) == 0); break;
+                     case 1:  S->addStateDependency(anyId(), coin); break;
+                     case 2:  S->satisfyDependency(anyId()); break;
+                     default: S->unsatisfyDependency(anyId()); break;
+                 }
+                 break;
+#endif
+#if SS_ENABLE_CHAINS
+        case 13: { SignalId seq[2] = { anyId(), anyId() }; uint16_t d[2] = { 0, (uint16_t)rnd(200) };
+                   S->addChain(anyId(), seq, rnd(2) ? d : nullptr, (uint8_t)(1 + rnd(2))); }
+                 break;
+#endif
+#if SS_ENABLE_RECORDING
+        case 14: switch (rnd(4)) {
+                     case 0:  S->startRecording(); break;
+                     case 1:  S->stopRecording(); break;
+                     case 2:  S->startPlayback(rnd(2) ? 1.0f : 3.0f); break;
+                     default: S->stopPlayback(); break;
+                 }
+                 break;
+#endif
+        // reset() is rare from loop() so state can build up, common from inside a slot
+        case 15: if (rnd(inSlot ? 6 : 60) == 0) S->reset(); else S->update(); break;
+        default: break;
+    }
+}
+
+}  // namespace
+
+void run_stress_tests() {
+    printf("stress: random operations, also from inside slots\n");
+    const int seeds = 30, steps = 4000;
+    int overfull = 0, wedged = 0;
+    for (int seed = 1; seed <= seeds; seed++) {
+        rngState = (uint32_t)seed * 2654435761u;
+        SignalSlot bus; S = &bus; quiet = false; fires = 0; g_millis = 0;
+        for (int i = 0; i < 8; i++) handles[i] = SS_INVALID_HANDLE;
+        for (int step = 0; step < steps; step++) {
+            act(false);
+            g_millis += rnd(20);
+            bus.update();
+            if (bus.queuedEvents() > SS_QUEUE_SIZE) overfull++;
+        }
+        // The bus must still dispatch: with slots quiet and timers stopped, one more
+        // event has to leave the queue. A bus stuck mid-dispatch keeps it forever.
+        quiet = true;
+        bus.emit(0);
+        for (int round = 0; round < 500 && bus.queuedEvents(); round++) {
+#if SS_ENABLE_SCHEDULING
+            for (int id = 0; id < SS_MAX_SIGNALS; id++) bus.cancelAll((SignalId)id);
+#endif
+#if SS_ENABLE_RECORDING
+            bus.stopPlayback();
+#endif
+            g_millis += 10;
+            bus.update();
+        }
+        if (bus.queuedEvents()) { wedged++; printf("  seed %d: queue never drained\n", seed); }
+        // And after a reset, a fresh slot on a fresh event fires.
+        bus.reset();
+        unsigned before = fires;
+        bus.connect(0, slotPlain);
+        bus.emit(0);
+        bus.update();
+        if (fires != before + 1) { wedged++; printf("  seed %d: no dispatch after reset\n", seed); }
+    }
+    CHECK(overfull == 0);
+    CHECK(wedged == 0);
+    printf("  %d seeds x %d steps\n", seeds, steps);
+}

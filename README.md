@@ -122,11 +122,13 @@ Every size is a macro (`SS_MAX_SLOTS`, `SS_QUEUE_SIZE`, ...); override with a bu
 
 ## Testing
 
-* `make -C test` builds and runs 172 checks on your PC (with AddressSanitizer and UBSan), using a
+* `make -C test` builds and runs 186 checks on your PC (with AddressSanitizer and UBSan), using a
   mock clock. It covers the rollover, queue, rules, scheduler, chains, recording and the compat layer.
 * `test/avr/measure.sh <mcu> <label> [-D...]` measures RAM/flash with avr-gcc.
-* Examples are compile-checked for AVR. The code has not been tested on physical hardware yet, and
-  the ESP32 critical-section path (`portENTER_CRITICAL_SAFE`) has not been compiled.
+* CI (`.github/workflows/ci.yml`) runs the host tests and the AVR size checks, and compiles every
+  example for Uno, Mega 2560, Nano Every, ESP32, ESP8266 and Raspberry Pi Pico, on every push and
+  pull request.
+* The code has not been tested on physical hardware yet.
 
 ## Migrating from v3 (AdvancedSignalSlot)
 

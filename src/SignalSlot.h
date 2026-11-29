@@ -1,0 +1,342 @@
+/*
+ * SignalSlot.h - tiny static event bus + rules layer for microcontrollers
+ *
+ * v4.0
+ *   - signals are small integer ids (no string compares, no PROGMEM tricks)
+ *   - emit() / emitFromISR() are queued; update() dispatches from loop()
+ *   - slots can carry a context pointer (objects, state) and a typed payload
+ *   - rules: throttle, true debounce, condition gate, dependencies, chains,
+ *     delayed/repeating emits, record + non-blocking playback
+ *   - no heap, no STL, no virtual calls
+ *
+ * Author: Alex Gabriel Malisa
+ * License: MIT
+ */
+#ifndef SIGNALSLOT_H
+#define SIGNALSLOT_H
+
+#include <Arduino.h>
+#include <Print.h>
+#include <stdint.h>
+#include "SignalSlotConfig.h"
+
+// ---------------------------------------------------------------
+// Basic types
+// ---------------------------------------------------------------
+typedef uint8_t  SignalId;                 // 0 .. SS_MAX_SIGNALS-1
+typedef uint16_t SchedHandle;              // scheduler handle (generation + index)
+
+static const SignalId    SS_ANY            = 0xFF;    // wildcard (connectAll)
+static const SignalId    SS_NONE           = 0xFE;    // reserved / tombstone
+static const SchedHandle SS_INVALID_HANDLE = 0xFFFF;
+
+// Payload carried by an event. 4 bytes, copied by value into the queue, so it
+// can never dangle. (Arg::Str / Arg::Ptr point at things YOU keep alive.)
+union Arg {
+    int32_t     i;
+    uint32_t    u;
+    float       f;
+    const char* s;
+    void*       p;
+
+    Arg() : u(0) {}
+    static Arg Int(int32_t v)      { Arg a; a.i = v; return a; }
+    static Arg Uint(uint32_t v)    { Arg a; a.u = v; return a; }
+    static Arg Float(float v)      { Arg a; a.f = v; return a; }
+    static Arg Str(const char* v)  { Arg a; a.s = v; return a; }
+    static Arg Ptr(void* v)        { Arg a; a.p = v; return a; }
+};
+
+// Diagnostic codes delivered to the optional diagnostics callback.
+// (Codes, not strings, so diagnostics cost zero RAM.)
+enum SSDiag {
+    SS_DIAG_QUEUE_FULL   = 1,   // event dropped, queue full           (detail = 0)
+    SS_DIAG_CHAIN_DEPTH  = 2,   // emit->emit cycle cut off            (detail = depth)
+    SS_DIAG_SLOW_SLOT    = 3,   // slot ran longer than threshold      (detail = ms, clamped to 255)
+    SS_DIAG_BAD_SIGNAL   = 4,   // id >= SS_MAX_SIGNALS
+    SS_DIAG_POOL_FULL    = 5,   // slot / dependency / chain / debounce pool is full
+    SS_DIAG_SCHED_FULL   = 6    // scheduler table full
+};
+
+typedef void (*SSDiagFn)(uint8_t code, SignalId id, uint8_t detail);
+typedef const char* (*SSNameFn)(SignalId id);          // optional, for printing only
+typedef bool (*SSBeforeHook)(SignalId id, Arg& arg);   // return false to block
+typedef void (*SSAfterHook)(SignalId id, Arg arg);
+
+class SignalSlot {
+public:
+    SignalSlot();
+
+    // begin() exists for API familiarity (no hardware to init). reset() clears everything.
+    bool begin();
+    void reset();
+
+    // -----------------------------------------------------------
+    // Connecting slots
+    // -----------------------------------------------------------
+    // Higher priority runs first; equal priority runs in connect order.
+    // Safe to call from inside a slot (takes effect after the current event).
+    bool connect(SignalId id, void (*fn)(),    uint8_t prio = SS_DEFAULT_PRIORITY);
+    bool connect(SignalId id, void (*fn)(Arg), uint8_t prio = SS_DEFAULT_PRIORITY);
+    bool connectCtx(SignalId id, void (*fn)(void* ctx, Arg), void* ctx, uint8_t prio = SS_DEFAULT_PRIORITY);
+    bool connectString(SignalId id, void (*fn)(const char*), uint8_t prio = SS_DEFAULT_PRIORITY);
+
+    // Wildcard: runs for EVERY fired signal and is told which one.
+    bool connectAll(void (*fn)(void* ctx, SignalId id, Arg), void* ctx = nullptr, uint8_t prio = SS_DEFAULT_PRIORITY);
+
+    // Member-function slots, no heap, no std::function:
+    //   ss.connectMethod<Pump, &Pump::onStart>(SIG_START, &pump);
+    template <class T, void (T::*M)(Arg)>
+    bool connectMethod(SignalId id, T* obj, uint8_t prio = SS_DEFAULT_PRIORITY) {
+        return connectCtx(id, &methodTrampoline<T, M>, static_cast<void*>(obj), prio);
+    }
+
+    bool disconnect(SignalId id);                          // all slots of this signal
+    bool disconnect(SignalId id, void (*fn)());
+    bool disconnect(SignalId id, void (*fn)(Arg));
+    bool disconnectCtx(SignalId id, void (*fn)(void*, Arg), void* ctx);
+
+    // -----------------------------------------------------------
+    // Emitting
+    // -----------------------------------------------------------
+    bool emit(SignalId id, Arg arg = Arg());               // queued. main context.
+    bool emitFromISR(SignalId id, Arg arg = Arg());        // queued. safe inside an ISR.
+    bool emitNow(SignalId id, Arg arg = Arg());            // synchronous. main context only.
+
+    // Run from loop(): services scheduler/debounce/playback, then dispatches
+    // up to SS_MAX_EVENTS_PER_UPDATE queued events.
+    void update();
+
+    // -----------------------------------------------------------
+    // Rules
+    // -----------------------------------------------------------
+#if SS_ENABLE_CONSTRAINTS
+    // Throttle: signal may fire at most once per minIntervalMs. First emit after
+    // boot always passes. Extra events are dropped (counted in getBlockedCount).
+    void setThrottle(SignalId id, uint16_t minIntervalMs);
+    // Gate: signal only fires while cond() returns true.
+    void setCondition(SignalId id, bool (*cond)());
+    void setSignalConstraints(SignalId id, uint16_t minIntervalMs, bool (*cond)() = nullptr);
+    uint8_t getBlockedCount(SignalId id) const;
+#endif
+
+#if SS_ENABLE_DEBOUNCING
+    // True (trailing-edge) debounce: fires once, quietMs after the LAST emit of
+    // a burst, carrying the last payload. quietMs = 0 disables it.
+    bool setDebounce(SignalId id, uint16_t quietMs);
+#endif
+
+#if SS_ENABLE_DEPENDENCIES
+    // "id may only fire after prereq has fired".
+    //   timeoutMs : prerequisite expires this long after it fired (0 = never)
+    //   consume   : the prerequisite is used up each time `id` fires
+    bool addEventDependency(SignalId id, SignalId prereq, uint16_t timeoutMs = 0, bool consume = false);
+    // "id may only fire while cond() is true".
+    bool addStateDependency(SignalId id, bool (*cond)());
+    // both of the above
+    bool addHybridDependency(SignalId id, SignalId prereq, bool (*cond)(), uint16_t timeoutMs = 0, bool consume = false);
+    void satisfyDependency(SignalId prereq);               // manually mark prereq as having fired
+    void unsatisfyDependency(SignalId prereq);             // manually reset it
+    bool areDependenciesMet(SignalId id);
+#endif
+
+#if SS_ENABLE_SCHEDULING
+    // Emit `id` after delayMs (<= ~24 days). Returns a handle or SS_INVALID_HANDLE.
+    // Finished one-shot entries are recycled automatically.
+    SchedHandle schedule(SignalId id, uint32_t delayMs, Arg arg = Arg(), bool repeat = false, uint16_t intervalMs = 0);
+    bool cancel(SchedHandle h);
+    uint8_t cancelAll(SignalId id);                        // returns how many were cancelled
+#endif
+
+#if SS_ENABLE_CHAINS
+    // When `trigger` fires, emit each of sigs[] (after delaysMs[i]; 0 = immediately queued).
+    bool addChain(SignalId trigger, const SignalId* sigs, const uint16_t* delaysMs, uint8_t count);
+#endif
+
+#if SS_ENABLE_RECORDING
+    void    startRecording();
+    void    stopRecording();
+    void    clearRecording();
+    uint8_t getRecordingCount() const { return recCount; }
+    bool    isRecording() const { return recording; }
+    // Non-blocking: update() replays the recording on its original timeline.
+    bool    startPlayback(float speed = 1.0f);
+    void    stopPlayback();
+    bool    isPlaying() const { return playing; }
+#endif
+
+#if SS_ENABLE_PERFORMANCE
+    void enablePerformanceMonitoring(bool enable) { perfEnabled = enable; }
+    bool getStats(SignalId id, uint16_t& fireCount, uint32_t& avgMicros) const;
+#endif
+
+#if SS_ENABLE_SLOW_WATCH
+    // Report (via diagnostics) any slot that takes longer than thresholdMs.
+    // NOTE: this DETECTS slow slots after they return; it cannot interrupt one.
+    void setSlowSlotThreshold(uint16_t thresholdMs) { slowThreshold = thresholdMs; }
+    bool wasSlowSlotDetected() const { return slowDetected; }
+    void getLastSlowSlot(SignalId& id, uint32_t& durationMs) const { id = slowSig; durationMs = slowMs; }
+#endif
+
+#if SS_ENABLE_HOOKS
+    // Before-hook runs once per emitted event (before debounce/rules); it may
+    // change the payload or block the event. After-hook runs after a fire.
+    void setBeforeHook(SSBeforeHook h) { beforeHook = h; }
+    void setAfterHook(SSAfterHook h)   { afterHook = h; }
+#endif
+
+    // -----------------------------------------------------------
+    // Diagnostics / info
+    // -----------------------------------------------------------
+    void setDiagnosticsCallback(SSDiagFn fn) { diagFn = fn; }
+    void setNameResolver(SSNameFn fn)        { nameFn = fn; }   // printing only
+
+    uint8_t  queuedEvents() const { return qCount; }
+    uint16_t droppedEvents() const { return dropped; }
+    void     printSystemState(Print& out = Serial);
+    static uint32_t getFreeRAM();                          // 0 if the platform can't tell
+
+private:
+    // ---- slot storage (one shared pool; kept sorted by priority) ----
+    enum { K_PLAIN = 0, K_ARG, K_CTX, K_FULL, K_STR };
+    struct Slot {
+        union {
+            void (*plain)();
+            void (*withArg)(Arg);
+            void (*withCtx)(void*, Arg);
+            void (*full)(void*, SignalId, Arg);
+            void (*withStr)(const char*);
+        } fn;
+        void*    ctx;
+        SignalId sig;
+        uint8_t  kind;
+#if SS_ENABLE_PRIORITIES
+        uint8_t  prio;
+#endif
+    };
+
+    struct Event { Arg arg; SignalId id; uint8_t depth; };
+
+#if SS_ENABLE_CONSTRAINTS || SS_ENABLE_PERFORMANCE
+    struct Meta {
+        uint8_t  blocked;
+#if SS_ENABLE_CONSTRAINTS
+        uint8_t  fired;                   // has fired at least once (throttle start condition)
+        uint16_t minInterval;
+        uint32_t lastFire;
+        bool   (*cond)();
+#endif
+#if SS_ENABLE_PERFORMANCE
+        uint16_t count;
+        uint32_t totalUs;
+#endif
+    };
+#endif
+
+#if SS_ENABLE_SCHEDULING
+    struct Sched { uint32_t due; Arg arg; uint16_t interval; SignalId sig; uint8_t gen; uint8_t flags; };
+    enum { SCHED_ACTIVE = 1, SCHED_REPEAT = 2 };
+#endif
+#if SS_ENABLE_DEBOUNCING
+    struct Debounce { uint32_t due; Arg arg; uint16_t quietMs; SignalId sig; uint8_t pending; };
+#endif
+#if SS_ENABLE_DEPENDENCIES
+    enum { DEP_EVENT = 0, DEP_STATE, DEP_HYBRID };
+    enum { DEP_MET = 1, DEP_CONSUME = 2 };
+    struct Dep { uint32_t metAt; uint16_t timeout; bool (*cond)(); SignalId sig; SignalId prereq; uint8_t type; uint8_t flags; };
+#endif
+#if SS_ENABLE_CHAINS
+    struct Chain { SignalId trigger; uint8_t count; SignalId sigs[SS_MAX_CHAIN_LEN]; uint16_t delays[SS_MAX_CHAIN_LEN]; };
+#endif
+#if SS_ENABLE_RECORDING
+    struct Rec { uint32_t t; Arg arg; SignalId sig; };
+#endif
+
+    template <class T, void (T::*M)(Arg)>
+    static void methodTrampoline(void* c, Arg a) { (static_cast<T*>(c)->*M)(a); }
+
+    // ---- data ----
+    Slot     slots[SS_MAX_SLOTS];
+    uint8_t  slotCount;
+    bool     slotsDirty;                  // tombstones / unsorted appends pending
+    uint8_t  dispatchLevel;
+    uint8_t  curDepth;
+
+    Event    queue[SS_QUEUE_SIZE];
+    uint8_t  qHead, qTail, qCount;
+    uint16_t dropped;
+
+#if SS_ENABLE_CONSTRAINTS || SS_ENABLE_PERFORMANCE
+    Meta     meta[SS_MAX_SIGNALS];
+#endif
+#if SS_ENABLE_SCHEDULING
+    Sched    sched[SS_MAX_SCHEDULED];
+#endif
+#if SS_ENABLE_DEBOUNCING
+    Debounce deb[SS_MAX_DEBOUNCE];
+    uint8_t  debCount;
+#endif
+#if SS_ENABLE_DEPENDENCIES
+    Dep      deps[SS_MAX_DEPENDENCIES];
+    uint8_t  depCount;
+#endif
+#if SS_ENABLE_CHAINS
+    Chain    chains[SS_MAX_CHAINS];
+    uint8_t  chainCount;
+#endif
+#if SS_ENABLE_RECORDING
+    Rec      rec[SS_MAX_RECORDING];
+    uint8_t  recCount;
+    bool     recording;
+    bool     playing;
+    uint8_t  playIdx;
+    uint32_t recStart;
+    uint32_t playStart;
+    float    playSpeed;
+#endif
+#if SS_ENABLE_PERFORMANCE
+    bool     perfEnabled;
+#endif
+#if SS_ENABLE_SLOW_WATCH
+    uint16_t slowThreshold;
+    bool     slowDetected;
+    SignalId slowSig;
+    uint32_t slowMs;
+#endif
+#if SS_ENABLE_HOOKS
+    SSBeforeHook beforeHook;
+    SSAfterHook  afterHook;
+#endif
+    SSDiagFn diagFn;
+    SSNameFn nameFn;
+
+    // ---- internals ----
+    bool addSlot(const Slot& s, uint8_t prio);
+    void normalizeSlots();
+    bool enqueue(SignalId id, const Arg& arg, uint8_t depth);
+    bool dequeue(Event& out);
+    void process(SignalId id, Arg arg, uint8_t depth, bool fromDebounce);
+    void fire(SignalId id, Arg arg, uint8_t depth, uint32_t now);
+    void diag(uint8_t code, SignalId id, uint8_t detail);
+    void printName(Print& out, SignalId id);
+#if SS_ENABLE_SCHEDULING
+    void serviceScheduler(uint32_t now);
+#endif
+#if SS_ENABLE_DEBOUNCING
+    void serviceDebounce(uint32_t now);
+    Debounce* findDebounce(SignalId id);
+#endif
+#if SS_ENABLE_DEPENDENCIES
+    bool checkDependencies(SignalId id, uint32_t now);
+    void onFiredDependencies(SignalId id, uint32_t now);
+#endif
+#if SS_ENABLE_CHAINS
+    void triggerChains(SignalId id, uint8_t depth);
+#endif
+#if SS_ENABLE_RECORDING
+    void recordEvent(SignalId id, const Arg& arg, uint32_t now);
+    void servicePlayback(uint32_t now);
+#endif
+};
+
+#endif // SIGNALSLOT_H

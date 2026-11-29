@@ -1,0 +1,2 @@
+# host test binary built by make -C test
+/test/test_core

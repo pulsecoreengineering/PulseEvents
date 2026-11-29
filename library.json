@@ -1,0 +1,11 @@
+{
+  "name": "SignalSlot",
+  "version": "4.0.0",
+  "description": "Tiny static event bus with rules (debounce, throttle, dependencies, scheduling) for microcontrollers. No heap, no STL, ISR-safe emit.",
+  "keywords": "event, signal, slot, scheduler, debounce, embedded, isr",
+  "authors": { "name": "Alex Gabriel Malisa" },
+  "license": "MIT",
+  "frameworks": "arduino",
+  "platforms": "*",
+  "build": { "srcDir": "src" }
+}

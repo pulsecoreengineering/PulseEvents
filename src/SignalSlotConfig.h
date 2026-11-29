@@ -1,0 +1,195 @@
+/*
+ * SignalSlotConfig.h - compile-time configuration (v4.0)
+ *
+ * A preset is chosen automatically from the MCU, or force one with a -D flag:
+ *   -DSS_PRESET_TINY     2 KB RAM  (Uno, Nano, Pro Mini)
+ *   -DSS_PRESET_SMALL    8 KB RAM  (Mega 2560)
+ *   -DSS_PRESET_LARGE    ESP32 / ESP8266 / ARM / host tests
+ *
+ * Every SS_ENABLE_* and SS_MAX_* value below can be overridden with a build
+ * flag (-DSS_MAX_SLOTS=24) or a #define before including SignalSlot.h.
+ * All names carry the SS_ prefix so they cannot collide with your own code.
+ *
+ * Author: Alex Gabriel Malisa
+ */
+#ifndef SIGNALSLOT_CONFIG_H
+#define SIGNALSLOT_CONFIG_H
+
+// ---------------------------------------------------------------
+// Preset auto-detection
+// ---------------------------------------------------------------
+#if !defined(SS_PRESET_TINY) && !defined(SS_PRESET_SMALL) && !defined(SS_PRESET_LARGE)
+  #if defined(__AVR_ATmega328P__) || defined(__AVR_ATmega328__) || defined(__AVR_ATmega168__) || defined(__AVR_ATmega32U4__)
+    #define SS_PRESET_TINY
+  #elif defined(__AVR_ATmega2560__) || defined(__AVR_ATmega1280__)
+    #define SS_PRESET_SMALL
+  #else
+    #define SS_PRESET_LARGE
+  #endif
+#endif
+
+// ---------------------------------------------------------------
+// Preset defaults (features: 1 = on, 0 = off)
+// ---------------------------------------------------------------
+#if defined(SS_PRESET_TINY)
+  #define SS_DEF_PRIORITIES      1
+  #define SS_DEF_CONSTRAINTS     1
+  #define SS_DEF_DEBOUNCING      1
+  #define SS_DEF_DEPENDENCIES    1
+  #define SS_DEF_SCHEDULING      1
+  #define SS_DEF_CHAINS          0
+  #define SS_DEF_RECORDING       0
+  #define SS_DEF_PERFORMANCE     0
+  #define SS_DEF_SLOW_WATCH      0
+  #define SS_DEF_HOOKS           0
+
+  #define SS_DEF_MAX_SIGNALS        8
+  #define SS_DEF_MAX_SLOTS          12
+  #define SS_DEF_QUEUE_SIZE         6
+  #define SS_DEF_MAX_SCHEDULED      4
+  #define SS_DEF_MAX_DEBOUNCE       3
+  #define SS_DEF_MAX_DEPENDENCIES   4
+  #define SS_DEF_MAX_CHAINS         2
+  #define SS_DEF_MAX_CHAIN_LEN      3
+  #define SS_DEF_MAX_RECORDING      8
+#elif defined(SS_PRESET_SMALL)
+  #define SS_DEF_PRIORITIES      1
+  #define SS_DEF_CONSTRAINTS     1
+  #define SS_DEF_DEBOUNCING      1
+  #define SS_DEF_DEPENDENCIES    1
+  #define SS_DEF_SCHEDULING      1
+  #define SS_DEF_CHAINS          1
+  #define SS_DEF_RECORDING       1
+  #define SS_DEF_PERFORMANCE     0
+  #define SS_DEF_SLOW_WATCH      1
+  #define SS_DEF_HOOKS           1
+
+  #define SS_DEF_MAX_SIGNALS        16
+  #define SS_DEF_MAX_SLOTS          32
+  #define SS_DEF_QUEUE_SIZE         16
+  #define SS_DEF_MAX_SCHEDULED      8
+  #define SS_DEF_MAX_DEBOUNCE       6
+  #define SS_DEF_MAX_DEPENDENCIES   12
+  #define SS_DEF_MAX_CHAINS         6
+  #define SS_DEF_MAX_CHAIN_LEN      4
+  #define SS_DEF_MAX_RECORDING      24
+#else // SS_PRESET_LARGE
+  #define SS_DEF_PRIORITIES      1
+  #define SS_DEF_CONSTRAINTS     1
+  #define SS_DEF_DEBOUNCING      1
+  #define SS_DEF_DEPENDENCIES    1
+  #define SS_DEF_SCHEDULING      1
+  #define SS_DEF_CHAINS          1
+  #define SS_DEF_RECORDING       1
+  #define SS_DEF_PERFORMANCE     1
+  #define SS_DEF_SLOW_WATCH      1
+  #define SS_DEF_HOOKS           1
+
+  #define SS_DEF_MAX_SIGNALS        32
+  #define SS_DEF_MAX_SLOTS          64
+  #define SS_DEF_QUEUE_SIZE         32
+  #define SS_DEF_MAX_SCHEDULED      16
+  #define SS_DEF_MAX_DEBOUNCE       12
+  #define SS_DEF_MAX_DEPENDENCIES   24
+  #define SS_DEF_MAX_CHAINS         12
+  #define SS_DEF_MAX_CHAIN_LEN      5
+  #define SS_DEF_MAX_RECORDING      64
+#endif
+
+// ---------------------------------------------------------------
+// Final values (user overrides win)
+// ---------------------------------------------------------------
+#ifndef SS_ENABLE_PRIORITIES
+  #define SS_ENABLE_PRIORITIES   SS_DEF_PRIORITIES    // slot priority ordering
+#endif
+#ifndef SS_ENABLE_CONSTRAINTS
+  #define SS_ENABLE_CONSTRAINTS  SS_DEF_CONSTRAINTS   // throttle + condition gate
+#endif
+#ifndef SS_ENABLE_DEBOUNCING
+  #define SS_ENABLE_DEBOUNCING   SS_DEF_DEBOUNCING    // true trailing-edge debounce
+#endif
+#ifndef SS_ENABLE_DEPENDENCIES
+  #define SS_ENABLE_DEPENDENCIES SS_DEF_DEPENDENCIES  // "X only after Y" rules
+#endif
+#ifndef SS_ENABLE_SCHEDULING
+  #define SS_ENABLE_SCHEDULING   SS_DEF_SCHEDULING    // delayed / repeating emits
+#endif
+#ifndef SS_ENABLE_CHAINS
+  #define SS_ENABLE_CHAINS       SS_DEF_CHAINS        // trigger -> follow-up signals
+#endif
+#ifndef SS_ENABLE_RECORDING
+  #define SS_ENABLE_RECORDING    SS_DEF_RECORDING     // record + non-blocking playback
+#endif
+#ifndef SS_ENABLE_PERFORMANCE
+  #define SS_ENABLE_PERFORMANCE  SS_DEF_PERFORMANCE   // per-signal timing stats
+#endif
+#ifndef SS_ENABLE_SLOW_WATCH
+  #define SS_ENABLE_SLOW_WATCH   SS_DEF_SLOW_WATCH    // report slots that run long
+#endif
+#ifndef SS_ENABLE_HOOKS
+  #define SS_ENABLE_HOOKS        SS_DEF_HOOKS         // before/after-fire hooks
+#endif
+
+#ifndef SS_MAX_SIGNALS
+  #define SS_MAX_SIGNALS       SS_DEF_MAX_SIGNALS      // valid ids are 0..SS_MAX_SIGNALS-1
+#endif
+#ifndef SS_MAX_SLOTS
+  #define SS_MAX_SLOTS         SS_DEF_MAX_SLOTS        // total slots, shared by all signals
+#endif
+#ifndef SS_QUEUE_SIZE
+  #define SS_QUEUE_SIZE        SS_DEF_QUEUE_SIZE       // pending events (ISR-safe ring buffer)
+#endif
+#ifndef SS_MAX_SCHEDULED
+  #define SS_MAX_SCHEDULED     SS_DEF_MAX_SCHEDULED
+#endif
+#ifndef SS_MAX_DEBOUNCE
+  #define SS_MAX_DEBOUNCE      SS_DEF_MAX_DEBOUNCE
+#endif
+#ifndef SS_MAX_DEPENDENCIES
+  #define SS_MAX_DEPENDENCIES  SS_DEF_MAX_DEPENDENCIES
+#endif
+#ifndef SS_MAX_CHAINS
+  #define SS_MAX_CHAINS        SS_DEF_MAX_CHAINS
+#endif
+#ifndef SS_MAX_CHAIN_LEN
+  #define SS_MAX_CHAIN_LEN     SS_DEF_MAX_CHAIN_LEN
+#endif
+#ifndef SS_MAX_RECORDING
+  #define SS_MAX_RECORDING     SS_DEF_MAX_RECORDING
+#endif
+
+#ifndef SS_DEFAULT_PRIORITY
+  #define SS_DEFAULT_PRIORITY  5                       // higher runs first
+#endif
+#ifndef SS_MAX_CHAIN_DEPTH
+  #define SS_MAX_CHAIN_DEPTH   8                       // emit->emit->... cycle guard
+#endif
+#ifndef SS_MAX_EVENTS_PER_UPDATE
+  #define SS_MAX_EVENTS_PER_UPDATE 16                  // keeps update() from starving loop()
+#endif
+
+// Time source - override to use a different clock
+#ifndef SS_MILLIS
+  #define SS_MILLIS() millis()
+#endif
+#ifndef SS_MICROS
+  #define SS_MICROS() micros()
+#endif
+
+// ---------------------------------------------------------------
+// Sanity checks (fail at compile time, not in the field)
+// ---------------------------------------------------------------
+#if SS_MAX_SIGNALS < 1 || SS_MAX_SIGNALS > 250
+  #error "SS_MAX_SIGNALS must be 1..250 (ids 0xFE/0xFF are reserved)"
+#endif
+#if SS_MAX_SLOTS > 250 || SS_QUEUE_SIZE > 250 || SS_MAX_SCHEDULED > 250
+  #error "SS_MAX_SLOTS, SS_QUEUE_SIZE and SS_MAX_SCHEDULED must be <= 250"
+#endif
+#if SS_QUEUE_SIZE < 2
+  #error "SS_QUEUE_SIZE must be at least 2"
+#endif
+#if SS_ENABLE_CHAINS && !SS_ENABLE_SCHEDULING
+  #error "SS_ENABLE_CHAINS needs SS_ENABLE_SCHEDULING (chain delays use the scheduler)"
+#endif
+
+#endif // SIGNALSLOT_CONFIG_H

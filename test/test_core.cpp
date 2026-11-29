@@ -1,0 +1,458 @@
+// Host-side tests for SignalSlot v4.0.  Build + run:  make -C test
+#include <Arduino.h>
+#include <string>
+#include <vector>
+#include "SignalSlot.h"
+
+uint32_t g_millis = 0;
+uint32_t g_micros_step = 0;
+MockSerial Serial;
+
+int g_fail = 0, g_checks = 0;
+#define CHECK(cond) do { g_checks++; if (!(cond)) { g_fail++; printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); } } while (0)
+
+enum { SIG_A, SIG_B, SIG_C, SIG_D, SIG_E, SIG_COUNT };
+
+// ---------- helpers ----------
+static std::string trace;
+static int cntA, cntB, cntC;
+static int32_t lastArg;
+static std::vector<uint8_t> diagCodes;
+
+static void resetGlobals() {
+    trace.clear(); cntA = cntB = cntC = 0; lastArg = -999; diagCodes.clear();
+    g_millis = 0; g_micros_step = 0;
+}
+static void advance(SignalSlot& ss, uint32_t ms, uint32_t step = 1) {
+    for (uint32_t i = 0; i < ms; i += step) { g_millis += step; ss.update(); }
+}
+static void onDiag(uint8_t code, SignalId, uint8_t) { diagCodes.push_back(code); }
+static bool sawDiag(uint8_t code) { for (size_t i = 0; i < diagCodes.size(); i++) if (diagCodes[i] == code) return true; return false; }
+
+static void slotA()          { cntA++; }
+static void slotB()          { cntB++; }
+static void slotC()          { cntC++; }
+static void slotAArg(Arg a)  { cntA++; lastArg = a.i; }
+static void lo()             { trace += "lo,"; }
+static void mid()            { trace += "mid,"; }
+static void hi()             { trace += "hi,"; }
+
+// ---------- tests ----------
+static void test_basic_priority_and_queue() {
+    printf("basic: priority order, queued emit\n");
+    resetGlobals(); SignalSlot ss;
+    ss.connect(SIG_A, lo, 1);
+    ss.connect(SIG_A, hi, 9);
+    ss.connect(SIG_A, mid, 5);
+    ss.connect(SIG_A, mid, 5);                       // equal priority keeps connect order
+    ss.emit(SIG_A);
+    CHECK(trace.empty());                            // emit() only queues
+    CHECK(ss.queuedEvents() == 1);
+    ss.update();
+    CHECK(trace == "hi,mid,mid,lo,");
+    CHECK(ss.queuedEvents() == 0);
+}
+
+struct Counter { int total; void onTick(Arg a) { total += a.i; } };
+static void ctxSlot(void* c, Arg a) { *static_cast<int*>(c) += a.i; }
+static std::vector<int> wildSeen;
+static void wildSlot(void*, SignalId id, Arg) { wildSeen.push_back(id); }
+
+static void test_payload_ctx_method_wildcard() {
+    printf("payload, ctx pointer, member function, wildcard\n");
+    resetGlobals(); SignalSlot ss; wildSeen.clear();
+    int acc = 0; Counter c = {0};
+    ss.connect(SIG_A, slotAArg);
+    ss.connectCtx(SIG_B, ctxSlot, &acc);
+    ss.connectMethod<Counter, &Counter::onTick>(SIG_C, &c);
+    ss.connectAll(wildSlot);
+    ss.emit(SIG_A, Arg::Int(-42));
+    ss.emit(SIG_B, Arg::Int(7));
+    ss.emit(SIG_C, Arg::Int(3));
+    ss.emit(SIG_C, Arg::Int(4));
+    ss.update();
+    CHECK(lastArg == -42);
+    CHECK(acc == 7);
+    CHECK(c.total == 7);
+    CHECK(wildSeen.size() == 4);                     // wildcard now knows WHICH signal fired
+    CHECK(wildSeen[0] == SIG_A && wildSeen[1] == SIG_B && wildSeen[3] == SIG_C);
+    Arg f = Arg::Float(2.5f); CHECK(f.f == 2.5f);
+}
+
+static void test_invalid_ids_and_pool_limits() {
+    printf("invalid ids, pool limits\n");
+    resetGlobals(); SignalSlot ss; ss.setDiagnosticsCallback(onDiag);
+    CHECK(!ss.emit(SS_MAX_SIGNALS));
+    CHECK(sawDiag(SS_DIAG_BAD_SIGNAL));
+    CHECK(!ss.connect(250, slotA));
+    int ok = 0;
+    for (int i = 0; i < SS_MAX_SLOTS + 5; i++) if (ss.connect(SIG_A, slotA)) ok++;
+    CHECK(ok == SS_MAX_SLOTS);
+    CHECK(sawDiag(SS_DIAG_POOL_FULL));
+}
+
+static void test_scheduler_reuse_and_handles() {
+    printf("scheduler: slot reuse (was: leaked forever), stale handles\n");
+    resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotA);
+    int scheduled = 0;
+    for (int i = 0; i < 100; i++) {                  // 6x more one-shots than the table size
+        SchedHandle h = ss.schedule(SIG_A, 10);
+        if (h != SS_INVALID_HANDLE) scheduled++;
+        advance(ss, 10);
+    }
+    CHECK(scheduled == 100);
+    CHECK(cntA == 100);
+
+    SchedHandle h1 = ss.schedule(SIG_B, 5);
+    advance(ss, 5);                                  // fires, frees the entry
+    SchedHandle h2 = ss.schedule(SIG_B, 500);        // reuses the same entry
+    CHECK(!ss.cancel(h1));                           // stale handle must NOT cancel h2's entry
+    CHECK(ss.cancel(h2));
+    CHECK(!ss.cancel(h2));
+
+    resetGlobals(); SignalSlot s2; s2.connect(SIG_A, slotA);
+    s2.schedule(SIG_A, 100, Arg(), true, 100);
+    advance(s2, 350);
+    CHECK(cntA == 3);                                // repeating, drift-free
+    CHECK(s2.cancelAll(SIG_A) == 1);
+    advance(s2, 500);
+    CHECK(cntA == 3);
+}
+
+static void test_scheduler_full() {
+    printf("scheduler: full table reports instead of silently failing\n");
+    resetGlobals(); SignalSlot ss; ss.setDiagnosticsCallback(onDiag);
+    for (int i = 0; i < SS_MAX_SCHEDULED; i++) CHECK(ss.schedule(SIG_A, 1000) != SS_INVALID_HANDLE);
+    CHECK(ss.schedule(SIG_A, 1000) == SS_INVALID_HANDLE);
+    CHECK(sawDiag(SS_DIAG_SCHED_FULL));
+}
+
+static void test_millis_rollover() {
+    printf("millis() rollover (49-day wrap)\n");
+    resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotA);
+    g_millis = 0xFFFFFF00u;                          // 256 ms before the wrap
+    ss.schedule(SIG_A, 0x200);                       // due = 0x100 after wrap
+    uint32_t start = g_millis;
+    int guard = 0;
+    while (cntA == 0 && guard++ < 2000) { g_millis += 1; ss.update(); }
+    CHECK(cntA == 1);
+    CHECK((uint32_t)(g_millis - start) == 0x200);    // fired exactly on time, not instantly / never
+
+    // repeating across the wrap
+    resetGlobals(); SignalSlot s2; s2.connect(SIG_A, slotA);
+    g_millis = 0xFFFFFF80u;
+    s2.schedule(SIG_A, 50, Arg(), true, 50);
+    advance(s2, 400);
+    CHECK(cntA == 8);
+
+    // throttle across the wrap
+    resetGlobals(); SignalSlot s3; s3.connect(SIG_A, slotA); s3.setThrottle(SIG_A, 100);
+    g_millis = 0xFFFFFFC0u;
+    s3.emit(SIG_A); s3.update();
+    CHECK(cntA == 1);
+    g_millis += 50; s3.emit(SIG_A); s3.update();     // 50 ms later, across the wrap
+    CHECK(cntA == 1);
+    g_millis += 60; s3.emit(SIG_A); s3.update();
+    CHECK(cntA == 2);
+}
+
+static void test_throttle_boot_and_debounce() {
+    printf("throttle (first emit passes at boot) + true trailing debounce\n");
+    resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotA);
+    ss.setThrottle(SIG_A, 1000);
+    g_millis = 0;
+    ss.emit(SIG_A); ss.update();
+    CHECK(cntA == 1);                                // old code blocked this (lastEmitted started at 0)
+    g_millis = 500; ss.emit(SIG_A); ss.update();
+    CHECK(cntA == 1);
+    CHECK(ss.getBlockedCount(SIG_A) == 1);
+    g_millis = 1000; ss.emit(SIG_A); ss.update();
+    CHECK(cntA == 2);
+
+    resetGlobals(); SignalSlot d; d.connect(SIG_A, slotAArg);
+    d.setDebounce(SIG_A, 100);
+    g_millis = 0;  d.emit(SIG_A, Arg::Int(1)); d.update();
+    g_millis = 30; d.emit(SIG_A, Arg::Int(2)); d.update();
+    g_millis = 60; d.emit(SIG_A, Arg::Int(3)); d.update();
+    CHECK(cntA == 0);                                // nothing while the burst is going
+    g_millis = 159; d.update(); CHECK(cntA == 0);
+    g_millis = 160; d.update();
+    CHECK(cntA == 1);                                // exactly one, 100 ms after the LAST event
+    CHECK(lastArg == 3);                             // carrying the last payload
+    CHECK(d.getBlockedCount(SIG_A) == 2);            // two events were coalesced
+    g_millis = 400; d.update(); CHECK(cntA == 1);
+}
+
+static bool g_condOK = false;
+static bool condFn() { return g_condOK; }
+
+static void test_condition_and_state_dependency() {
+    printf("condition gate + state dependency\n");
+    resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotA); ss.connect(SIG_B, slotB);
+    ss.setCondition(SIG_A, condFn);
+    ss.addStateDependency(SIG_B, condFn);
+    g_condOK = false;
+    ss.emit(SIG_A); ss.emit(SIG_B); ss.update();
+    CHECK(cntA == 0 && cntB == 0);
+    g_condOK = true;
+    ss.emit(SIG_A); ss.emit(SIG_B); ss.update();
+    CHECK(cntA == 1 && cntB == 1);
+}
+
+static void test_dependencies() {
+    printf("dependencies: consume, timeout, blocked-doesn't-count, manual satisfy\n");
+    // consume
+    resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotA); ss.connect(SIG_B, slotB);
+    CHECK(ss.addEventDependency(SIG_B, SIG_A, 0, true));
+    ss.emit(SIG_B); ss.update(); CHECK(cntB == 0);   // prerequisite missing
+    ss.emit(SIG_A); ss.update(); CHECK(cntA == 1);
+    ss.emit(SIG_B); ss.update(); CHECK(cntB == 1);   // allowed once...
+    ss.emit(SIG_B); ss.update(); CHECK(cntB == 1);   // ...then used up (old code: unlocked forever)
+    ss.emit(SIG_A); ss.update();
+    ss.emit(SIG_B); ss.update(); CHECK(cntB == 2);
+
+    // non-consuming (default) stays unlocked
+    resetGlobals(); SignalSlot s2; s2.connect(SIG_A, slotA); s2.connect(SIG_B, slotB);
+    s2.addEventDependency(SIG_B, SIG_A);
+    s2.emit(SIG_A); s2.update();
+    for (int i = 0; i < 3; i++) { s2.emit(SIG_B); s2.update(); }
+    CHECK(cntB == 3);
+    s2.unsatisfyDependency(SIG_A);
+    s2.emit(SIG_B); s2.update(); CHECK(cntB == 3);
+    s2.satisfyDependency(SIG_A);
+    s2.emit(SIG_B); s2.update(); CHECK(cntB == 4);
+
+    // timeout
+    resetGlobals(); SignalSlot s3; s3.connect(SIG_A, slotA); s3.connect(SIG_B, slotB);
+    s3.addEventDependency(SIG_B, SIG_A, 100);
+    g_millis = 10; s3.emit(SIG_A); s3.update();
+    g_millis = 60; s3.emit(SIG_B); s3.update(); CHECK(cntB == 1);
+    g_millis = 200; s3.emit(SIG_B); s3.update(); CHECK(cntB == 1);   // expired
+
+    // an emission blocked by a rule never counts as the prerequisite happening
+    resetGlobals(); SignalSlot s4; s4.connect(SIG_A, slotA); s4.connect(SIG_B, slotB);
+    s4.setThrottle(SIG_A, 1000);
+    s4.addEventDependency(SIG_B, SIG_A, 100);
+    g_millis = 0;   s4.emit(SIG_A); s4.update();                    // fires, t=0
+    g_millis = 90;  s4.emit(SIG_A); s4.update();                    // throttled: must not refresh the prerequisite
+    CHECK(cntA == 1);
+    g_millis = 120; s4.emit(SIG_B); s4.update();
+    CHECK(cntB == 0);
+
+    // hybrid
+    resetGlobals(); SignalSlot s5; s5.connect(SIG_A, slotA); s5.connect(SIG_B, slotB);
+    s5.addHybridDependency(SIG_B, SIG_A, condFn);
+    g_condOK = true;  s5.emit(SIG_B); s5.update(); CHECK(cntB == 0);  // cond ok, prereq missing
+    s5.emit(SIG_A); s5.update();
+    g_condOK = false; s5.emit(SIG_B); s5.update(); CHECK(cntB == 0);  // prereq ok, cond false
+    g_condOK = true;  s5.emit(SIG_B); s5.update(); CHECK(cntB == 1);
+}
+
+static void test_blocked_events_dont_trigger_chains() {
+    printf("blocked events do not trigger chains / prerequisites\n");
+    resetGlobals(); SignalSlot ss; ss.connect(SIG_B, slotB);
+    ss.setThrottle(SIG_A, 1000);
+    SignalId follow[1] = { SIG_B };
+    ss.addChain(SIG_A, follow, nullptr, 1);
+    g_millis = 0;  ss.emit(SIG_A); ss.update(); CHECK(cntB == 1);
+    g_millis = 10; ss.emit(SIG_A); ss.update(); CHECK(cntB == 1);   // throttled A -> chain must not run
+}
+
+static void test_chain_cycles_and_recursion() {
+    printf("cycles: chain A->B->A and self-emitting slot are cut off (no stack overflow)\n");
+    resetGlobals(); SignalSlot ss; ss.setDiagnosticsCallback(onDiag);
+    ss.connect(SIG_A, slotA); ss.connect(SIG_B, slotB);
+    SignalId toB[1] = { SIG_B }, toA[1] = { SIG_A };
+    ss.addChain(SIG_A, toB, nullptr, 1);
+    ss.addChain(SIG_B, toA, nullptr, 1);
+    ss.emit(SIG_A);
+    for (int i = 0; i < 50; i++) ss.update();        // would spin forever without the depth guard
+    CHECK(cntA + cntB <= 2 * (SS_MAX_CHAIN_DEPTH + 1));
+    CHECK(cntA >= 1 && cntB >= 1);
+    CHECK(sawDiag(SS_DIAG_CHAIN_DEPTH));
+    CHECK(ss.queuedEvents() == 0);                   // it terminated
+
+    // synchronous recursion
+    resetGlobals(); SignalSlot s2; s2.setDiagnosticsCallback(onDiag);
+    static SignalSlot* pS2; pS2 = &s2;
+    struct R { static void self() { cntA++; pS2->emitNow(SIG_A); } };
+    s2.connect(SIG_A, R::self);
+    s2.emitNow(SIG_A);
+    CHECK(cntA == SS_MAX_CHAIN_DEPTH + 1);
+    CHECK(sawDiag(SS_DIAG_CHAIN_DEPTH));
+}
+
+static void test_delayed_chain() {
+    printf("chain with delays\n");
+    resetGlobals(); SignalSlot ss;
+    ss.connect(SIG_B, slotB); ss.connect(SIG_C, slotC);
+    SignalId seq[2] = { SIG_B, SIG_C }; uint16_t d[2] = { 0, 100 };
+    ss.addChain(SIG_A, seq, d, 2);
+    ss.emit(SIG_A); ss.update();
+    CHECK(cntB == 1 && cntC == 0);                   // B was queued behind A and drained in the same update (no recursion)
+    advance(ss, 99); CHECK(cntC == 0);
+    advance(ss, 2);  CHECK(cntC == 1);
+}
+
+static void test_isr_queue() {
+    printf("ISR path: ordering, overflow accounting, update budget\n");
+    resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotAArg);
+    for (int i = 0; i < SS_QUEUE_SIZE; i++) CHECK(ss.emitFromISR(SIG_A, Arg::Int(i)));
+    CHECK(!ss.emitFromISR(SIG_A, Arg::Int(99)));     // full
+    CHECK(ss.droppedEvents() == 1);
+    CHECK(ss.queuedEvents() == SS_QUEUE_SIZE);
+    ss.update();                                     // budget limits one update's work
+    CHECK(cntA == SS_MAX_EVENTS_PER_UPDATE);
+    CHECK(lastArg == SS_MAX_EVENTS_PER_UPDATE - 1);  // FIFO order preserved
+    while (ss.queuedEvents()) ss.update();
+    CHECK(cntA == SS_QUEUE_SIZE);
+    CHECK(!ss.emitFromISR(200));                     // bad id from ISR: rejected, no callback
+}
+
+static SignalSlot* gSS;
+static void selfDisconnect() { trace += "self,"; gSS->disconnect(SIG_A, selfDisconnect); }
+static void addDuringDispatch() { trace += "adder,"; gSS->connect(SIG_A, hi, 9); }
+
+static void test_modify_slots_during_dispatch() {
+    printf("connect/disconnect from inside a slot is safe\n");
+    resetGlobals(); SignalSlot ss; gSS = &ss;
+    ss.connect(SIG_A, selfDisconnect, 9);
+    ss.connect(SIG_A, lo, 1);
+    ss.emit(SIG_A); ss.update();
+    CHECK(trace == "self,lo,");                       // later slot still runs, none skipped
+    trace.clear();
+    ss.emit(SIG_A); ss.update();
+    CHECK(trace == "lo,");
+
+    resetGlobals(); SignalSlot s2; gSS = &s2;
+    s2.connect(SIG_A, addDuringDispatch, 5);
+    s2.emit(SIG_A); s2.update();
+    CHECK(trace == "adder,");                        // new slot waits for the next event
+    trace.clear();
+    s2.disconnect(SIG_A, addDuringDispatch);         // stop adding more
+    s2.emit(SIG_A); s2.update();
+    CHECK(trace == "hi,");                           // and it was inserted in priority order
+}
+
+static void test_disconnect_variants() {
+    printf("disconnect variants\n");
+    resetGlobals(); SignalSlot ss;
+    int tag = 0;
+    ss.connect(SIG_A, slotA); ss.connect(SIG_A, slotAArg); ss.connectCtx(SIG_A, ctxSlot, &tag); ss.connect(SIG_B, slotB);
+    CHECK(ss.disconnect(SIG_A, slotA));
+    CHECK(!ss.disconnect(SIG_A, slotA));
+    CHECK(ss.disconnectCtx(SIG_A, ctxSlot, &tag));
+    ss.emit(SIG_A, Arg::Int(1)); ss.update();
+    CHECK(cntA == 1);                                // only the Arg slot remains
+    CHECK(ss.disconnect(SIG_A));
+    CHECK(!ss.disconnect(SIG_A));
+    ss.emit(SIG_A); ss.emit(SIG_B); ss.update();
+    CHECK(cntA == 1 && cntB == 1);
+}
+
+static void test_recording_playback() {
+    printf("recording + NON-BLOCKING playback, payload copied by value\n");
+    resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotAArg);
+    g_millis = 1000;
+    ss.startRecording();
+    CHECK(ss.isRecording());
+    { int32_t temp = 11; ss.emit(SIG_A, Arg::Int(temp)); temp = 0; }      // source variable goes away
+    ss.update();
+    g_millis = 1100; ss.emit(SIG_A, Arg::Int(22)); ss.update();
+    g_millis = 1250; ss.emit(SIG_A, Arg::Int(33)); ss.update();
+    ss.stopRecording();
+    CHECK(ss.getRecordingCount() == 3);
+    CHECK(cntA == 3);
+
+    cntA = 0; lastArg = -999;
+    g_millis = 5000;
+    CHECK(ss.startPlayback(1.0f));
+    ss.update();                                     // returns immediately (old playback blocked in delay())
+    CHECK(cntA == 0 || cntA == 1);
+    int before = cntA;
+    g_millis = 5000; ss.update(); CHECK(cntA == before);
+    g_millis = 5100; ss.update(); ss.update(); CHECK(cntA == 2 && lastArg == 22);
+    g_millis = 5249; ss.update(); ss.update(); CHECK(cntA == 2);
+    g_millis = 5250; ss.update(); ss.update(); CHECK(cntA == 3 && lastArg == 33);
+    CHECK(!ss.isPlaying());
+    CHECK(ss.getRecordingCount() == 3);              // playback did not re-record itself
+
+    // 2x speed
+    cntA = 0; g_millis = 9000;
+    ss.startPlayback(2.0f);
+    g_millis = 9125; ss.update(); ss.update(); CHECK(cntA == 3);
+}
+
+static bool hookBlocked = false; static int afterCount = 0;
+static bool beforeHook(SignalId id, Arg& a) { if (hookBlocked) return false; if (id == SIG_A) a.i *= 2; return true; }
+static void afterHook(SignalId, Arg) { afterCount++; }
+
+static void test_hooks() {
+    printf("before/after hooks (replaces the never-wired plugin system)\n");
+    resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotAArg);
+    afterCount = 0; hookBlocked = false;
+    ss.setBeforeHook(beforeHook); ss.setAfterHook(afterHook);
+    ss.emit(SIG_A, Arg::Int(21)); ss.update();
+    CHECK(lastArg == 42 && afterCount == 1);
+    hookBlocked = true;
+    ss.emit(SIG_A, Arg::Int(1)); ss.update();
+    CHECK(cntA == 1 && afterCount == 1);
+}
+
+static void slowSlot() { g_millis += 50; }
+
+static void test_slow_slot_watch() {
+    printf("slow-slot watch (detect-only, honestly named)\n");
+    resetGlobals(); SignalSlot ss; ss.setDiagnosticsCallback(onDiag);
+    ss.connect(SIG_A, slowSlot); ss.connect(SIG_B, slotB);
+    ss.setSlowSlotThreshold(10);
+    ss.emit(SIG_B); ss.update();
+    CHECK(!ss.wasSlowSlotDetected());
+    ss.emit(SIG_A); ss.update();
+    CHECK(ss.wasSlowSlotDetected());
+    SignalId id; uint32_t ms; ss.getLastSlowSlot(id, ms);
+    CHECK(id == SIG_A && ms == 50);
+    CHECK(sawDiag(SS_DIAG_SLOW_SLOT));
+}
+
+static void test_perf_and_info() {
+    printf("performance stats, printSystemState, getFreeRAM portability\n");
+    resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotA);
+    ss.enablePerformanceMonitoring(true);
+    g_micros_step = 7;
+    for (int i = 0; i < 5; i++) { ss.emit(SIG_A); ss.update(); }
+    uint16_t n; uint32_t avg;
+    CHECK(ss.getStats(SIG_A, n, avg) && n == 5 && avg > 0);
+    CHECK(!ss.getStats(200, n, avg));
+    Print out; ss.printSystemState(out);
+    CHECK(out.buf.find("slots: 1/") != std::string::npos);
+    CHECK(out.buf.find("#0: 1 slot(s)") != std::string::npos);
+    CHECK(SignalSlot::getFreeRAM() == 0);            // host: "unknown", and it links (old code didn't on ESP32)
+}
+
+void run_compat_tests();
+
+int main() {
+    test_basic_priority_and_queue();
+    test_payload_ctx_method_wildcard();
+    test_invalid_ids_and_pool_limits();
+    test_scheduler_reuse_and_handles();
+    test_scheduler_full();
+    test_millis_rollover();
+    test_throttle_boot_and_debounce();
+    test_condition_and_state_dependency();
+    test_dependencies();
+    test_blocked_events_dont_trigger_chains();
+    test_chain_cycles_and_recursion();
+    test_delayed_chain();
+    test_isr_queue();
+    test_modify_slots_during_dispatch();
+    test_disconnect_variants();
+    test_recording_playback();
+    test_hooks();
+    test_slow_slot_watch();
+    test_perf_and_info();
+    run_compat_tests();
+    printf("\n%d checks, %d failed\n", g_checks, g_fail);
+    return g_fail ? 1 : 0;
+}

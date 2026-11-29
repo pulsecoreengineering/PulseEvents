@@ -206,7 +206,7 @@ public:
     void setNameResolver(SSNameFn fn)        { nameFn = fn; }   // printing only
 
     uint8_t  queuedEvents() const { return qCount; }
-    uint16_t droppedEvents() const { return dropped; }
+    uint16_t droppedEvents() const;                        // safe to call while ISRs emit
     void     printSystemState(Print& out = Serial);
     static uint32_t getFreeRAM();                          // 0 if the platform can't tell
 

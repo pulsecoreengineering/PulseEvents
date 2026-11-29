@@ -231,6 +231,16 @@ bool SignalSlot::dequeue(Event& out) {
     return ok;
 }
 
+// The counter is 16-bit and written by ISRs: on 8-bit AVR a plain read takes
+// two instructions and can catch an ISR between them.
+uint16_t SignalSlot::droppedEvents() const {
+    SS_CRIT_VAR;
+    SS_ENTER();
+    uint16_t d = dropped;
+    SS_EXIT();
+    return d;
+}
+
 // ---------------------------------------------------------------
 // Emitting
 // ---------------------------------------------------------------
@@ -694,7 +704,7 @@ void SignalSlot::printSystemState(Print& out) {
     out.println(F("=== SignalSlot ==="));
     out.print(F("slots: ")); out.print((int)slotCount); out.print('/'); out.println((int)SS_MAX_SLOTS);
     out.print(F("queue: ")); out.print((int)qCount); out.print('/'); out.print((int)SS_QUEUE_SIZE);
-    out.print(F("  dropped: ")); out.println((int)dropped);
+    out.print(F("  dropped: ")); out.println((unsigned)droppedEvents());
 
     for (uint8_t id = 0; id < SS_MAX_SIGNALS; id++) {
         uint8_t c = 0;

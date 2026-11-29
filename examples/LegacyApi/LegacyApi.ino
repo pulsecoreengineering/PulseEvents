@@ -1,7 +1,7 @@
 /*
  * LegacyApi - the v3 string-name API running on the v4 core
  *
- * This is your original sketch's flow with the three v3 problems fixed:
+ * Same flow as the v3 example sketch, with three v3 problems fixed:
  *   - addEventDependency() no longer takes a bogus "ready" string argument
  *   - no licence key / LicenseAuth
  *   - signal names are plain literals, no PROGMEM juggling (see SignalSlotCompat.h

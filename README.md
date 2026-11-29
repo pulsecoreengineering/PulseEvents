@@ -114,8 +114,8 @@ Every size is a macro (`SS_MAX_SLOTS`, `SS_QUEUE_SIZE`, ...); override with a bu
 * `make -C test` builds and runs 172 checks on your PC (with AddressSanitizer and UBSan), using a
   mock clock. It covers the rollover, queue, rules, scheduler, chains, recording and the compat layer.
 * `test/avr/measure.sh <mcu> <label> [-D...]` measures RAM/flash with avr-gcc.
-* Examples are compile-checked for AVR. The code has not been run on physical hardware by the
-  author of this release, and the ESP32 critical-section path (`portENTER_CRITICAL_SAFE`) has not been compiled.
+* Examples are compile-checked for AVR. The code has not been tested on physical hardware yet, and
+  the ESP32 critical-section path (`portENTER_CRITICAL_SAFE`) has not been compiled.
 
 ## Migrating from v3 (AdvancedSignalSlot)
 

@@ -1,5 +1,5 @@
 /*
- * Basic - your v3 demo (machine + sensors) rebuilt on SignalSlot v4
+ * Basic - machine + sensors demo, ported from the v3 example to SignalSlot v4
  *
  * Signals are plain enum ids. Rules (throttle, dependency, schedule) are set
  * up once; loop() just calls ss.update().

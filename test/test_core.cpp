@@ -375,6 +375,28 @@ static void test_modify_slots_during_dispatch() {
     CHECK(trace == "hi,");                           // and it was inserted in priority order
 }
 
+static SignalSlot* gReset;
+static void resetFromSlot() { trace += "reset,"; gReset->reset(); }
+static void afterReset()    { trace += "after,"; }
+
+static void test_reset_inside_slot() {
+    printf("reset() from inside a slot waits for the event to finish\n");
+    resetGlobals(); SignalSlot ss; gReset = &ss;
+    ss.connect(SIG_A, resetFromSlot, 9);
+    ss.connect(SIG_A, afterReset, 1);
+    ss.connect(SIG_B, slotB);
+    ss.emit(SIG_A); ss.emit(SIG_B);
+    ss.update();
+    CHECK(trace == "reset,after,");                  // the rest of the event still ran
+    CHECK(cntB == 0);                                // queued B was cleared with everything else
+    CHECK(ss.queuedEvents() == 0);
+    ss.connect(SIG_C, slotC);
+    ss.emit(SIG_C); ss.update();
+    CHECK(cntC == 1);                                // the bus still dispatches (was dead for good)
+    ss.emit(SIG_A); ss.update();
+    CHECK(trace == "reset,after,");                  // old connections are gone
+}
+
 static void test_disconnect_variants() {
     printf("disconnect variants\n");
     resetGlobals(); SignalSlot ss;
@@ -490,6 +512,7 @@ int main() {
     test_delayed_chain();
     test_isr_queue();
     test_modify_slots_during_dispatch();
+    test_reset_inside_slot();
     test_disconnect_variants();
     test_recording_playback();
     test_hooks();

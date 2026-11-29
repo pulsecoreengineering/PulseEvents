@@ -67,7 +67,8 @@ class SignalSlot {
 public:
     SignalSlot();
 
-    // begin() exists for API familiarity (no hardware to init). reset() clears everything.
+    // begin() exists for API familiarity (no hardware to init). reset() clears everything;
+    // called from inside a slot, it waits until the current event has finished.
     bool begin();
     void reset();
 
@@ -262,6 +263,7 @@ private:
     bool     slotsDirty;                  // tombstones / unsorted appends pending
     uint8_t  dispatchLevel;
     uint8_t  curDepth;
+    bool     resetPending;                // reset() was called from inside a slot
 
     Event    queue[SS_QUEUE_SIZE];
     uint8_t  qHead, qTail, qCount;
@@ -312,6 +314,7 @@ private:
     SSNameFn nameFn;
 
     // ---- internals ----
+    void init();
     bool addSlot(const Slot& s, uint8_t prio);
     void normalizeSlots();
     bool enqueue(SignalId id, const Arg& arg, uint8_t depth);

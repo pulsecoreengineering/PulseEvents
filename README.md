@@ -56,7 +56,8 @@ void loop() { ss.update(); }                         // dispatches everything
 | `connectAll(fn, ctx)` | `void fn(void* ctx, SignalId, Arg)` (wildcard, told which signal fired) |
 
 Higher priority runs first; equal priority runs in connect order. Connecting or disconnecting from
-inside a slot is safe (it takes effect after the current event).
+inside a slot is safe (it takes effect after the current event). So is `reset()`: called from a slot,
+it waits until the current event has finished, then clears everything, including queued events.
 
 ### Rules and their order
 

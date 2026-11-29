@@ -44,11 +44,18 @@
 // ---------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------
-SignalSlot::SignalSlot() { reset(); }
+SignalSlot::SignalSlot() { init(); }   // not reset(): a local object's fields are garbage until cleared
 
 bool SignalSlot::begin() { return true; }   // no hardware to initialise; kept for API familiarity
 
 void SignalSlot::reset() {
+    // Clearing mid-dispatch would zero dispatchLevel under the running fire(),
+    // which then wraps it to 255 and update() never dispatches again.
+    if (dispatchLevel) { resetPending = true; return; }
+    init();
+}
+
+void SignalSlot::init() {
     memset((void*)this, 0, sizeof(*this));
 #if SS_ENABLE_SLOW_WATCH
     slowThreshold = 1000;
@@ -361,6 +368,7 @@ void SignalSlot::fire(SignalId id, Arg arg, uint8_t depth, uint32_t now) {
 
     dispatchLevel--;
     curDepth = prevDepth;
+    if (dispatchLevel == 0 && resetPending) { init(); return; }   // everything below is cleared state
     if (dispatchLevel == 0 && slotsDirty) normalizeSlots();
 
 #if SS_ENABLE_DEPENDENCIES

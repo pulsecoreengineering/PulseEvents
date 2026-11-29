@@ -11,7 +11,7 @@ uint32_t millis(); uint32_t micros();
 inline void noInterrupts() { cli(); }
 inline void interrupts() { sei(); }
 class HardwareSerial : public Print {
-public: void begin(unsigned long); int available(); int read();
+public: void begin(unsigned long); int available(); int read(); operator bool() const { return true; }
 };
 extern HardwareSerial Serial;
 #define HIGH 1
@@ -19,8 +19,11 @@ extern HardwareSerial Serial;
 #define OUTPUT 1
 #define INPUT_PULLUP 2
 #define FALLING 2
+#define CHANGE 1
+#define INPUT 0
 #define LED_BUILTIN 13
 void pinMode(uint8_t, uint8_t); void digitalWrite(uint8_t, uint8_t);
-void attachInterrupt(uint8_t, void (*)(), int);
+void attachInterrupt(uint8_t, void (*)(), int); void detachInterrupt(uint8_t);
+int digitalRead(uint8_t); void analogWrite(uint8_t, int); void delay(unsigned long); void yield(void);
 #define digitalPinToInterrupt(p) (p)
 long random(long, long);

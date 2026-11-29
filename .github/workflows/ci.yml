@@ -9,7 +9,7 @@ jobs:
     name: Host tests and AVR sizes
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Run host tests (ASan + UBSan)
         run: make -C test
@@ -59,7 +59,7 @@ jobs:
               - name: rp2040:rp2040
                 source-url: https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: arduino/compile-sketches@v1
         with:

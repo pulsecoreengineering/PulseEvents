@@ -29,7 +29,7 @@ Led led = { LED_BUILTIN, false, 0 };
 
 const uint8_t BUTTON_PIN = 2;
 
-void buttonISR() {
+void SS_ISR_ATTR buttonISR() {               // SS_ISR_ATTR: IRAM on ESP32/ESP8266, empty elsewhere
     ss.emitFromISR(SIG_BUTTON);               // safe in an ISR
 }
 

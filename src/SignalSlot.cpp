@@ -199,7 +199,7 @@ bool SignalSlot::disconnectCtx(SignalId id, void (*fn)(void*, Arg), void* ctx) {
 // ---------------------------------------------------------------
 // Event queue (ring buffer, protected by a short critical section)
 // ---------------------------------------------------------------
-bool SignalSlot::enqueue(SignalId id, const Arg& arg, uint8_t depth) {
+bool SS_ISR_ATTR SignalSlot::enqueue(SignalId id, const Arg& arg, uint8_t depth) {   // reached from ISRs
     SS_CRIT_VAR;
     bool ok = false;
     SS_ENTER();
@@ -241,7 +241,7 @@ bool SignalSlot::emit(SignalId id, Arg arg) {
     return true;
 }
 
-bool SignalSlot::emitFromISR(SignalId id, Arg arg) {
+bool SS_ISR_ATTR SignalSlot::emitFromISR(SignalId id, Arg arg) {
     if (id >= SS_MAX_SIGNALS) return false;       // no diagnostics callback from ISR context
     return enqueue(id, arg, 0);                   // drop is counted in droppedEvents()
 }

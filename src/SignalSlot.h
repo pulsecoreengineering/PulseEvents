@@ -30,6 +30,18 @@ static const SignalId    SS_ANY            = 0xFF;    // wildcard (connectAll)
 static const SignalId    SS_NONE           = 0xFE;    // reserved / tombstone
 static const SchedHandle SS_INVALID_HANDLE = 0xFFFF;
 
+// Put this on your own interrupt handlers that call emitFromISR():
+//     void SS_ISR_ATTR onPin() { ss.emitFromISR(SIG_PIN); }
+// ESP8266 requires ISRs, and the code they call, to live in IRAM; so does ESP32
+// when its core registers ISRs as IRAM-only (ARDUINO_ISR_ATTR). Empty elsewhere.
+#if defined(ESP32) && defined(ARDUINO_ISR_ATTR)
+  #define SS_ISR_ATTR ARDUINO_ISR_ATTR
+#elif defined(ESP32) || defined(ESP8266)
+  #define SS_ISR_ATTR IRAM_ATTR
+#else
+  #define SS_ISR_ATTR
+#endif
+
 // Payload carried by an event. 4 bytes, copied by value into the queue, so it
 // can never dangle. (Arg::Str / Arg::Ptr point at things YOU keep alive.)
 union Arg {

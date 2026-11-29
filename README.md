@@ -18,7 +18,7 @@ SignalSlot ss;
 void onButton()      { /* ... */ }
 void onTick(Arg a)   { Serial.println(a.i); }
 
-void isr() { ss.emitFromISR(SIG_BUTTON); }          // safe in an interrupt
+void SS_ISR_ATTR isr() { ss.emitFromISR(SIG_BUTTON); }   // safe in an interrupt
 
 void setup() {
   ss.connect(SIG_BUTTON, onButton);
@@ -81,6 +81,9 @@ trigger chains or get recorded. `getBlockedCount(id)` tells you how many were bl
 
 * `emitFromISR()` is safe from an ISR (short critical section around the queue). It never calls your
   diagnostics callback; check `droppedEvents()` instead.
+* Mark your own ISRs `SS_ISR_ATTR`. On ESP8266, and on ESP32 when the core runs ISRs from IRAM,
+  handlers and everything they call must be in IRAM; the library already places `emitFromISR()`
+  there. Elsewhere the macro is empty.
 * Everything else (`emit`, `connect`, `update`, rules) is main-context only.
 * Don't emit at kHz rates from an ISR: the queue is small by design. Debounce noisy inputs, and size
   `SS_QUEUE_SIZE` for your burst.

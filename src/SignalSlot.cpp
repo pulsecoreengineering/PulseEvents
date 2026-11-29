@@ -267,6 +267,7 @@ bool SignalSlot::emitNow(SignalId id, Arg arg) {
 void SignalSlot::update() {
     if (dispatchLevel) return;                    // not re-entrant
     uint32_t now = SS_MILLIS();
+    (void)now;                                    // unused when every timed feature is off
 #if SS_ENABLE_SCHEDULING
     serviceScheduler(now);
 #endif
@@ -331,6 +332,7 @@ void SignalSlot::process(SignalId id, Arg arg, uint8_t depth, bool fromDebounce)
 }
 
 void SignalSlot::fire(SignalId id, Arg arg, uint8_t depth, uint32_t now) {
+    (void)now;                                    // unused in a core-only build
 #if SS_ENABLE_CONSTRAINTS
     meta[id].lastFire = now;
     meta[id].fired = 1;

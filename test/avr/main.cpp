@@ -4,7 +4,7 @@ uint32_t millis() { return 0; }
 uint32_t micros() { return 0; }
 static void a() {}
 static void b(Arg) {}
-static bool c() { return true; }
+__attribute__((unused)) static bool c() { return true; }   // only rule calls use it
 int main() {
     ss.connect(0, a); ss.connect(1, b);
     ss.emit(0); ss.emitFromISR(1, Arg::Int(1)); ss.emitNow(0);

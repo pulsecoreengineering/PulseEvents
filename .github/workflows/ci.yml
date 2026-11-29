@@ -11,8 +11,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Run host tests (ASan + UBSan)
-        run: make -C test
+      # Once per preset and once with each feature compiled out (ASan + UBSan, -Werror).
+      - name: Run host tests in every configuration
+        run: bash test/matrix.sh
 
       - name: Install avr-gcc
         run: |
@@ -26,6 +27,9 @@ jobs:
           bash test/avr/measure.sh attiny85    "ATtiny85 (TINY)"
           bash test/avr/measure.sh atmega2560  "Mega 2560 (SMALL)"
           bash test/avr/measure.sh atmega1284p "ATmega1284P (LARGE)"
+          bash test/avr/measure.sh atmega328p  "Uno, core only" \
+            -DSS_ENABLE_PRIORITIES=0 -DSS_ENABLE_CONSTRAINTS=0 -DSS_ENABLE_DEBOUNCING=0 \
+            -DSS_ENABLE_DEPENDENCIES=0 -DSS_ENABLE_SCHEDULING=0
           bash test/avr/measure.sh atmega328p  "Uno, everything on" \
             -DSS_ENABLE_CHAINS=1 -DSS_ENABLE_RECORDING=1 -DSS_ENABLE_PERFORMANCE=1 \
             -DSS_ENABLE_SLOW_WATCH=1 -DSS_ENABLE_HOOKS=1

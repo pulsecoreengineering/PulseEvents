@@ -157,22 +157,22 @@ void SignalSlot::normalizeSlots() {
     slotsDirty = false;
 }
 
-SlotHandle SignalSlot::connect(SignalId id, void (*fn)(), uint8_t prio) {
+SlotHandle SignalSlot::connect(SignalRef id, void (*fn)(), uint8_t prio) {
     Slot s; memset((void*)&s, 0, sizeof(s));
     s.fn.plain = fn; s.kind = K_PLAIN; s.sig = id;
     return addSlot(s, prio);
 }
-SlotHandle SignalSlot::connect(SignalId id, void (*fn)(Arg), uint8_t prio) {
+SlotHandle SignalSlot::connect(SignalRef id, void (*fn)(Arg), uint8_t prio) {
     Slot s; memset((void*)&s, 0, sizeof(s));
     s.fn.withArg = fn; s.kind = K_ARG; s.sig = id;
     return addSlot(s, prio);
 }
-SlotHandle SignalSlot::connectCtx(SignalId id, void (*fn)(void*, Arg), void* ctx, uint8_t prio) {
+SlotHandle SignalSlot::connectCtx(SignalRef id, void (*fn)(void*, Arg), void* ctx, uint8_t prio) {
     Slot s; memset((void*)&s, 0, sizeof(s));
     s.fn.withCtx = fn; s.ctx = ctx; s.kind = K_CTX; s.sig = id;
     return addSlot(s, prio);
 }
-SlotHandle SignalSlot::connectString(SignalId id, void (*fn)(const char*), uint8_t prio) {
+SlotHandle SignalSlot::connectString(SignalRef id, void (*fn)(const char*), uint8_t prio) {
     Slot s; memset((void*)&s, 0, sizeof(s));
     s.fn.withStr = fn; s.kind = K_STR; s.sig = id;
     return addSlot(s, prio);
@@ -182,18 +182,18 @@ SlotHandle SignalSlot::connectAll(void (*fn)(void*, SignalId, Arg), void* ctx, u
     s.fn.full = fn; s.ctx = ctx; s.kind = K_FULL; s.sig = SS_ANY;
     return addSlot(s, prio);
 }
-SlotHandle SignalSlot::connectOnce(SignalId id, void (*fn)(), uint8_t prio) {
+SlotHandle SignalSlot::connectOnce(SignalRef id, void (*fn)(), uint8_t prio) {
     Slot s; memset((void*)&s, 0, sizeof(s));
     s.fn.plain = fn; s.kind = K_PLAIN | K_ONCE; s.sig = id;
     return addSlot(s, prio);
 }
-SlotHandle SignalSlot::connectOnce(SignalId id, void (*fn)(Arg), uint8_t prio) {
+SlotHandle SignalSlot::connectOnce(SignalRef id, void (*fn)(Arg), uint8_t prio) {
     Slot s; memset((void*)&s, 0, sizeof(s));
     s.fn.withArg = fn; s.kind = K_ARG | K_ONCE; s.sig = id;
     return addSlot(s, prio);
 }
 
-bool SignalSlot::disconnect(SignalId id) {
+bool SignalSlot::disconnect(SignalRef id) {
     if (id == SS_NONE) return false;
     bool any = false;
     for (uint8_t i = 0; i < slotCount; i++) {
@@ -202,7 +202,7 @@ bool SignalSlot::disconnect(SignalId id) {
     if (any) { slotsDirty = true; if (!dispatchLevel) normalizeSlots(); }
     return any;
 }
-bool SignalSlot::disconnect(SignalId id, void (*fn)()) {
+bool SignalSlot::disconnect(SignalRef id, void (*fn)()) {
     if (id == SS_NONE) return false;
     for (uint8_t i = 0; i < slotCount; i++) {
         if (slots[i].sig == id && (slots[i].kind & K_TYPE) == K_PLAIN && slots[i].fn.plain == fn) {
@@ -213,7 +213,7 @@ bool SignalSlot::disconnect(SignalId id, void (*fn)()) {
     }
     return false;
 }
-bool SignalSlot::disconnect(SignalId id, void (*fn)(Arg)) {
+bool SignalSlot::disconnect(SignalRef id, void (*fn)(Arg)) {
     if (id == SS_NONE) return false;
     for (uint8_t i = 0; i < slotCount; i++) {
         if (slots[i].sig == id && (slots[i].kind & K_TYPE) == K_ARG && slots[i].fn.withArg == fn) {
@@ -224,7 +224,7 @@ bool SignalSlot::disconnect(SignalId id, void (*fn)(Arg)) {
     }
     return false;
 }
-bool SignalSlot::disconnectCtx(SignalId id, void (*fn)(void*, Arg), void* ctx) {
+bool SignalSlot::disconnectCtx(SignalRef id, void (*fn)(void*, Arg), void* ctx) {
     if (id == SS_NONE) return false;
     for (uint8_t i = 0; i < slotCount; i++) {
         if (slots[i].sig == id && (slots[i].kind & K_TYPE) == K_CTX && slots[i].fn.withCtx == fn && slots[i].ctx == ctx) {
@@ -248,22 +248,22 @@ bool SignalSlot::disconnectSlot(SlotHandle h) {
     return false;
 }
 
-void SignalSlot::mute(SignalId id) {
+void SignalSlot::mute(SignalRef id) {
     if (id < SS_MAX_SIGNALS) muteBits[id >> 3] = (uint8_t)(muteBits[id >> 3] | (1u << (id & 7)));
 }
-void SignalSlot::unmute(SignalId id) {
+void SignalSlot::unmute(SignalRef id) {
     if (id < SS_MAX_SIGNALS) muteBits[id >> 3] = (uint8_t)(muteBits[id >> 3] & ~(1u << (id & 7)));
 }
-bool SignalSlot::isMuted(SignalId id) const {
+bool SignalSlot::isMuted(SignalRef id) const {
     return id < SS_MAX_SIGNALS && (muteBits[id >> 3] & (1u << (id & 7))) != 0;
 }
 
-void SignalSlot::setLatestOnly(SignalId id, bool on) {
+void SignalSlot::setLatestOnly(SignalRef id, bool on) {
     if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return; }
     if (on) latestBits[id >> 3] = (uint8_t)(latestBits[id >> 3] | (1u << (id & 7)));
     else    latestBits[id >> 3] = (uint8_t)(latestBits[id >> 3] & ~(1u << (id & 7)));
 }
-bool SignalSlot::isLatestOnly(SignalId id) const {
+bool SignalSlot::isLatestOnly(SignalRef id) const {
     return id < SS_MAX_SIGNALS && (latestBits[id >> 3] & (1u << (id & 7))) != 0;
 }
 
@@ -336,19 +336,19 @@ void SignalSlot::resetPeaks() {
 // ---------------------------------------------------------------
 // Emitting
 // ---------------------------------------------------------------
-bool SignalSlot::emit(SignalId id, Arg arg) {
+bool SignalSlot::emit(SignalRef id, Arg arg) {
     if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return false; }
     uint8_t depth = dispatchLevel ? (uint8_t)(curDepth + 1) : 0;
     if (!enqueue(id, arg, depth)) { diag(SS_DIAG_QUEUE_FULL, id, 0); return false; }
     return true;
 }
 
-bool SS_ISR_ATTR SignalSlot::emitFromISR(SignalId id, Arg arg) {
+bool SS_ISR_ATTR SignalSlot::emitFromISR(SignalRef id, Arg arg) {
     if (id >= SS_MAX_SIGNALS) return false;       // no diagnostics callback from ISR context
     return enqueue(id, arg, 0);                   // drop is counted in droppedEvents()
 }
 
-bool SignalSlot::emitNow(SignalId id, Arg arg) {
+bool SignalSlot::emitNow(SignalRef id, Arg arg) {
     if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return false; }
     // Only synchronous nesting grows the stack, so it gets its own, tighter limit.
     if (dispatchLevel > SS_MAX_NESTING) { diag(SS_DIAG_CHAIN_DEPTH, id, dispatchLevel); return false; }
@@ -548,19 +548,19 @@ void SignalSlot::fire(SignalId id, Arg arg, uint8_t depth, uint32_t now) {
 // Throttle / condition
 // ---------------------------------------------------------------
 #if SS_ENABLE_CONSTRAINTS
-void SignalSlot::setThrottle(SignalId id, uint16_t minIntervalMs) {
+void SignalSlot::setThrottle(SignalRef id, uint16_t minIntervalMs) {
     if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return; }
     meta[id].minInterval = minIntervalMs;
 }
-void SignalSlot::setCondition(SignalId id, bool (*cond)()) {
+void SignalSlot::setCondition(SignalRef id, bool (*cond)()) {
     if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return; }
     meta[id].cond = cond;
 }
-void SignalSlot::setSignalConstraints(SignalId id, uint16_t minIntervalMs, bool (*cond)()) {
+void SignalSlot::setSignalConstraints(SignalRef id, uint16_t minIntervalMs, bool (*cond)()) {
     setThrottle(id, minIntervalMs);
     setCondition(id, cond);
 }
-uint8_t SignalSlot::getBlockedCount(SignalId id) const {
+uint8_t SignalSlot::getBlockedCount(SignalRef id) const {
     return id < SS_MAX_SIGNALS ? meta[id].blocked : 0;
 }
 #endif
@@ -574,7 +574,7 @@ SignalSlot::Debounce* SignalSlot::findDebounce(SignalId id) {
     return nullptr;
 }
 
-bool SignalSlot::setDebounce(SignalId id, uint16_t quietMs) {
+bool SignalSlot::setDebounce(SignalRef id, uint16_t quietMs) {
     if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return false; }
     Debounce* d = findDebounce(id);
     if (!d) {
@@ -608,7 +608,7 @@ static inline bool depEventPart(uint8_t& flags, uint32_t metAt, uint32_t timeout
     return met;
 }
 
-bool SignalSlot::addEventDependency(SignalId id, SignalId prereq, uint32_t timeoutMs, bool consume) {
+bool SignalSlot::addEventDependency(SignalRef id, SignalRef prereq, uint32_t timeoutMs, bool consume) {
     if (id >= SS_MAX_SIGNALS || prereq >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return false; }
     if (depCount >= SS_MAX_DEPENDENCIES) { diag(SS_DIAG_POOL_FULL, id, 0); return false; }
     Dep& d = deps[depCount++];
@@ -618,7 +618,7 @@ bool SignalSlot::addEventDependency(SignalId id, SignalId prereq, uint32_t timeo
     return true;
 }
 
-bool SignalSlot::addStateDependency(SignalId id, bool (*cond)()) {
+bool SignalSlot::addStateDependency(SignalRef id, bool (*cond)()) {
     if (id >= SS_MAX_SIGNALS || !cond) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return false; }
     if (depCount >= SS_MAX_DEPENDENCIES) { diag(SS_DIAG_POOL_FULL, id, 0); return false; }
     Dep& d = deps[depCount++];
@@ -627,7 +627,7 @@ bool SignalSlot::addStateDependency(SignalId id, bool (*cond)()) {
     return true;
 }
 
-bool SignalSlot::addHybridDependency(SignalId id, SignalId prereq, bool (*cond)(), uint32_t timeoutMs, bool consume) {
+bool SignalSlot::addHybridDependency(SignalRef id, SignalRef prereq, bool (*cond)(), uint32_t timeoutMs, bool consume) {
     if (id >= SS_MAX_SIGNALS || prereq >= SS_MAX_SIGNALS || !cond) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return false; }
     if (depCount >= SS_MAX_DEPENDENCIES) { diag(SS_DIAG_POOL_FULL, id, 0); return false; }
     Dep& d = deps[depCount++];
@@ -664,20 +664,20 @@ void SignalSlot::onFiredDependencies(SignalId id, uint32_t now) {
     }
 }
 
-void SignalSlot::satisfyDependency(SignalId prereq) {
+void SignalSlot::satisfyDependency(SignalRef prereq) {
     uint32_t now = SS_MILLIS();
     for (uint8_t i = 0; i < depCount; i++) {
         if (deps[i].type != DEP_STATE && deps[i].prereq == prereq) { deps[i].flags |= DEP_MET; deps[i].metAt = now; }
     }
 }
 
-void SignalSlot::unsatisfyDependency(SignalId prereq) {
+void SignalSlot::unsatisfyDependency(SignalRef prereq) {
     for (uint8_t i = 0; i < depCount; i++) {
         if (deps[i].type != DEP_STATE && deps[i].prereq == prereq) deps[i].flags &= (uint8_t)~DEP_MET;
     }
 }
 
-bool SignalSlot::areDependenciesMet(SignalId id) {
+bool SignalSlot::areDependenciesMet(SignalRef id) {
     return checkDependencies(id, SS_MILLIS());
 }
 #endif
@@ -686,7 +686,7 @@ bool SignalSlot::areDependenciesMet(SignalId id) {
 // Scheduler
 // ---------------------------------------------------------------
 #if SS_ENABLE_SCHEDULING
-SchedHandle SignalSlot::schedule(SignalId id, uint32_t delayMs, Arg arg, bool repeat, uint32_t intervalMs) {
+SchedHandle SignalSlot::schedule(SignalRef id, uint32_t delayMs, Arg arg, bool repeat, uint32_t intervalMs) {
     if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return SS_INVALID_HANDLE; }
     for (uint8_t i = 0; i < SS_MAX_SCHEDULED; i++) {
         if (!(sched[i].flags & SCHED_ACTIVE)) {               // finished entries are recycled here
@@ -721,7 +721,7 @@ bool SignalSlot::cancel(SchedHandle h) {
     return true;
 }
 
-uint8_t SignalSlot::cancelAll(SignalId id) {
+uint8_t SignalSlot::cancelAll(SignalRef id) {
     uint8_t n = 0;
     for (uint8_t i = 0; i < SS_MAX_SCHEDULED; i++) {
         if ((sched[i].flags & SCHED_ACTIVE) && sched[i].sig == id) { sched[i].flags = 0; n++; }
@@ -749,7 +749,7 @@ void SignalSlot::serviceScheduler(uint32_t now) {
 // Chains
 // ---------------------------------------------------------------
 #if SS_ENABLE_CHAINS
-bool SignalSlot::addChain(SignalId trigger, const SignalId* sigs, const uint16_t* delaysMs, uint8_t count) {
+bool SignalSlot::addChain(SignalRef trigger, const SignalId* sigs, const uint16_t* delaysMs, uint8_t count) {
     if (trigger >= SS_MAX_SIGNALS || !sigs || count == 0 || count > SS_MAX_CHAIN_LEN) { diag(SS_DIAG_BAD_SIGNAL, trigger, 0); return false; }
     for (uint8_t i = 0; i < count; i++) if (sigs[i] >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, sigs[i], 0); return false; }
     if (chainCount >= SS_MAX_CHAINS) { diag(SS_DIAG_POOL_FULL, trigger, 0); return false; }
@@ -841,12 +841,12 @@ bool SignalSlot::addInput(uint8_t pin, uint8_t flags, SignalId a, SignalId b, Si
     return true;
 }
 
-bool SignalSlot::watchPin(uint8_t pin, SignalId sig) {
+bool SignalSlot::watchPin(uint8_t pin, SignalRef sig) {
     if (sig >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, sig, 0); return false; }
     return addInput(pin, 0, sig, SS_NONE, SS_NONE);
 }
 
-bool SignalSlot::addButton(uint8_t pin, SignalId onClick, SignalId onLongPress, SignalId onDoubleClick) {
+bool SignalSlot::addButton(uint8_t pin, SignalRef onClick, SignalRef onLongPress, SignalRef onDoubleClick) {
     if (!ssValidOrNone(onClick) || !ssValidOrNone(onLongPress) || !ssValidOrNone(onDoubleClick)) {
         diag(SS_DIAG_BAD_SIGNAL, onClick, 0);
         return false;
@@ -921,7 +921,7 @@ void SignalSlot::serviceInputs(uint32_t now) {
 // Watchdogs
 // ---------------------------------------------------------------
 #if SS_ENABLE_WATCHDOGS
-bool SignalSlot::addWatchdog(SignalId trigger, SignalId expected, uint32_t timeoutMs, SignalId fault) {
+bool SignalSlot::addWatchdog(SignalRef trigger, SignalRef expected, uint32_t timeoutMs, SignalRef fault) {
     if (trigger >= SS_MAX_SIGNALS || expected >= SS_MAX_SIGNALS || fault >= SS_MAX_SIGNALS) {
         diag(SS_DIAG_BAD_SIGNAL, trigger, 0);
         return false;
@@ -938,18 +938,18 @@ bool SignalSlot::addWatchdog(SignalId trigger, SignalId expected, uint32_t timeo
     return true;
 }
 
-void SignalSlot::armWatchdog(SignalId expected) {
+void SignalSlot::armWatchdog(SignalRef expected) {
     uint32_t now = SS_MILLIS();
     for (uint8_t i = 0; i < dogCount; i++) {
         if (dogs[i].expected == expected) { dogs[i].armed = 1; dogs[i].deadline = now + dogs[i].timeout; }
     }
 }
 
-void SignalSlot::disarmWatchdog(SignalId expected) {
+void SignalSlot::disarmWatchdog(SignalRef expected) {
     for (uint8_t i = 0; i < dogCount; i++) if (dogs[i].expected == expected) dogs[i].armed = 0;
 }
 
-bool SignalSlot::isWatchdogArmed(SignalId expected) const {
+bool SignalSlot::isWatchdogArmed(SignalRef expected) const {
     for (uint8_t i = 0; i < dogCount; i++) if (dogs[i].expected == expected && dogs[i].armed) return true;
     return false;
 }
@@ -980,7 +980,7 @@ void SignalSlot::serviceWatchdogs(uint32_t now) {
 // Performance stats
 // ---------------------------------------------------------------
 #if SS_ENABLE_PERFORMANCE
-bool SignalSlot::getStats(SignalId id, uint16_t& fireCount, uint32_t& avgMicros) const {
+bool SignalSlot::getStats(SignalRef id, uint16_t& fireCount, uint32_t& avgMicros) const {
     if (id >= SS_MAX_SIGNALS) return false;
     fireCount = meta[id].count;
     avgMicros = meta[id].count ? meta[id].totalUs / meta[id].count : 0;

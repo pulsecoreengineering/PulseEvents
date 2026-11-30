@@ -996,6 +996,39 @@ static void test_names() {
     CHECK(out2.buf.find("start") == std::string::npos);
 }
 
+enum class Mode : SignalId { Off, On, Fault };
+enum class Other : int { Seven = 7 };                // a different underlying type
+
+static void test_enum_class() {
+    printf("enum class signal ids work without casts\n");
+    resetGlobals(); SignalSlot ss;
+    CHECK(ss.connect(Mode::On, slotA) != SS_NO_SLOT);
+    ss.emit(Mode::On); ss.update();
+    ss.emitNow(Mode::On);
+    CHECK(ss.emitFromISR(Mode::On)); ss.update();
+    CHECK(cntA == 3);
+    ss.mute(Mode::On); CHECK(ss.isMuted(Mode::On)); ss.unmute(Mode::On);
+#if SS_ENABLE_SCHEDULING
+    ss.schedule(Mode::On, 10); advance(ss, 10);
+    CHECK(cntA == 4 && ss.cancelAll(Mode::On) == 0);
+#endif
+#if SS_ENABLE_DEPENDENCIES
+    ss.connect(Mode::Fault, slotB);
+    ss.addEventDependency(Mode::Fault, Mode::Off);
+    ss.emit(Mode::Fault); ss.update(); CHECK(cntB == 0);
+    ss.satisfyDependency(Mode::Off);
+    ss.emit(Mode::Fault); ss.update(); CHECK(cntB == 1);
+#endif
+#if SS_ENABLE_WATCHDOGS
+    CHECK(ss.addWatchdog(Mode::On, Mode::Off, 50, Mode::Fault));
+#endif
+    ss.connect(Other::Seven, slotC); ss.emit(Other::Seven); ss.update();
+    CHECK(cntC == 1);
+    CHECK(ss.disconnect(Mode::On));
+    ss.connect(3, slotC); ss.emit(3); ss.update();  // plain numbers still work
+    CHECK(cntC == 2);
+}
+
 static void test_peaks() {
     printf("usage peaks\n");
     resetGlobals(); SignalSlot ss;
@@ -1053,6 +1086,7 @@ int main() {
     test_watchdogs();
     test_wide_arg();
     test_names();
+    test_enum_class();
     test_ms_until_next();
     test_peaks();
     run_stress_tests();

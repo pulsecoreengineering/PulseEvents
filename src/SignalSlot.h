@@ -30,6 +30,20 @@ typedef uint8_t  SlotHandle;               // returned by connect(); 0 = not con
 static const SignalId    SS_ANY            = 0xFF;    // wildcard (connectAll)
 static const SignalId    SS_NONE           = 0xFE;    // reserved / tombstone
 static const SchedHandle SS_INVALID_HANDLE = 0xFFFF;
+
+// How every function takes a signal: a number, a plain enum or an enum class all
+// convert to it, so `enum class Sig : SignalId { Start, Stop };` works without
+// casts: ss.emit(Sig::Start). It is one byte and costs nothing at run time.
+template <bool B> struct SSEnableIf {};
+template <> struct SSEnableIf<true> { typedef int type; };
+template <class T> struct SSIsEnum { enum { value = __is_enum(T) }; };   // no <type_traits> on AVR
+struct SignalRef {
+    SignalId v;
+    SignalRef(SignalId id) : v(id) {}
+    template <class E>
+    SignalRef(E e, typename SSEnableIf<SSIsEnum<E>::value>::type = 0) : v(static_cast<SignalId>(e)) {}
+    operator SignalId() const { return v; }
+};
 static const SlotHandle  SS_NO_SLOT        = 0;
 static const uint32_t    SS_NO_DEADLINE    = 0xFFFFFFFFUL;   // msUntilNext(): nothing timed is pending
 
@@ -111,14 +125,14 @@ public:
     // Safe to call from inside a slot (the new slot first runs on the next event).
     // Each returns a handle for disconnectSlot(), or SS_NO_SLOT (0) if the slot
     // could not be added, so `if (ss.connect(...))` still works as a success test.
-    SlotHandle connect(SignalId id, void (*fn)(),    uint8_t prio = SS_DEFAULT_PRIORITY);
-    SlotHandle connect(SignalId id, void (*fn)(Arg), uint8_t prio = SS_DEFAULT_PRIORITY);
-    SlotHandle connectCtx(SignalId id, void (*fn)(void* ctx, Arg), void* ctx, uint8_t prio = SS_DEFAULT_PRIORITY);
-    SlotHandle connectString(SignalId id, void (*fn)(const char*), uint8_t prio = SS_DEFAULT_PRIORITY);
+    SlotHandle connect(SignalRef id, void (*fn)(),    uint8_t prio = SS_DEFAULT_PRIORITY);
+    SlotHandle connect(SignalRef id, void (*fn)(Arg), uint8_t prio = SS_DEFAULT_PRIORITY);
+    SlotHandle connectCtx(SignalRef id, void (*fn)(void* ctx, Arg), void* ctx, uint8_t prio = SS_DEFAULT_PRIORITY);
+    SlotHandle connectString(SignalRef id, void (*fn)(const char*), uint8_t prio = SS_DEFAULT_PRIORITY);
 
     // Runs the first time the signal fires, then disconnects itself.
-    SlotHandle connectOnce(SignalId id, void (*fn)(),    uint8_t prio = SS_DEFAULT_PRIORITY);
-    SlotHandle connectOnce(SignalId id, void (*fn)(Arg), uint8_t prio = SS_DEFAULT_PRIORITY);
+    SlotHandle connectOnce(SignalRef id, void (*fn)(),    uint8_t prio = SS_DEFAULT_PRIORITY);
+    SlotHandle connectOnce(SignalRef id, void (*fn)(Arg), uint8_t prio = SS_DEFAULT_PRIORITY);
 
     // Wildcard: runs for EVERY fired signal and is told which one.
     SlotHandle connectAll(void (*fn)(void* ctx, SignalId id, Arg), void* ctx = nullptr, uint8_t prio = SS_DEFAULT_PRIORITY);
@@ -126,14 +140,14 @@ public:
     // Member-function slots, no heap, no std::function:
     //   ss.connectMethod<Pump, &Pump::onStart>(SIG_START, &pump);
     template <class T, void (T::*M)(Arg)>
-    SlotHandle connectMethod(SignalId id, T* obj, uint8_t prio = SS_DEFAULT_PRIORITY) {
+    SlotHandle connectMethod(SignalRef id, T* obj, uint8_t prio = SS_DEFAULT_PRIORITY) {
         return connectCtx(id, &methodTrampoline<T, M>, static_cast<void*>(obj), prio);
     }
 
-    bool disconnect(SignalId id);                          // all slots of this signal
-    bool disconnect(SignalId id, void (*fn)());
-    bool disconnect(SignalId id, void (*fn)(Arg));
-    bool disconnectCtx(SignalId id, void (*fn)(void*, Arg), void* ctx);
+    bool disconnect(SignalRef id);                          // all slots of this signal
+    bool disconnect(SignalRef id, void (*fn)());
+    bool disconnect(SignalRef id, void (*fn)(Arg));
+    bool disconnectCtx(SignalRef id, void (*fn)(void*, Arg), void* ctx);
     // Removes exactly the slot a connect call returned. A handle stays valid until
     // its slot is removed; after that its number may be given to a new slot.
     bool disconnectSlot(SlotHandle h);
@@ -141,24 +155,24 @@ public:
     // A muted signal is ignored: its events are accepted but blocked before any
     // rule or slot, and counted in getBlockedCount(). Emitting it does nothing
     // until unmute(). The slots stay connected.
-    void mute(SignalId id);
-    void unmute(SignalId id);
-    bool isMuted(SignalId id) const;
+    void mute(SignalRef id);
+    void unmute(SignalRef id);
+    bool isMuted(SignalRef id) const;
 
     // Keep only the latest: at most one event of this signal waits in the queue.
     // A new one (also from an ISR) replaces the payload of the waiting one, which
     // keeps its place, instead of taking another queue entry. For readings where
     // only the newest value matters (a sensor, an encoder position), so a fast
     // source cannot fill the queue. Costs a short scan of the queue per emit.
-    void setLatestOnly(SignalId id, bool on = true);
-    bool isLatestOnly(SignalId id) const;
+    void setLatestOnly(SignalRef id, bool on = true);
+    bool isLatestOnly(SignalRef id) const;
 
     // -----------------------------------------------------------
     // Emitting
     // -----------------------------------------------------------
-    bool emit(SignalId id, Arg arg = Arg());               // queued. main context.
-    bool emitFromISR(SignalId id, Arg arg = Arg());        // queued. safe inside an ISR.
-    bool emitNow(SignalId id, Arg arg = Arg());            // synchronous. main context only.
+    bool emit(SignalRef id, Arg arg = Arg());               // queued. main context.
+    bool emitFromISR(SignalRef id, Arg arg = Arg());        // queued. safe inside an ISR.
+    bool emitNow(SignalRef id, Arg arg = Arg());            // synchronous. main context only.
                                                            // false if nested deeper than SS_MAX_NESTING.
 
     // Run from loop(): services scheduler/debounce/playback/watchdogs, then
@@ -178,44 +192,44 @@ public:
 #if SS_ENABLE_CONSTRAINTS
     // Throttle: signal may fire at most once per minIntervalMs. First emit after
     // boot always passes. Extra events are dropped (counted in getBlockedCount).
-    void setThrottle(SignalId id, uint16_t minIntervalMs);
+    void setThrottle(SignalRef id, uint16_t minIntervalMs);
     // Gate: signal only fires while cond() returns true.
-    void setCondition(SignalId id, bool (*cond)());
-    void setSignalConstraints(SignalId id, uint16_t minIntervalMs, bool (*cond)() = nullptr);
-    uint8_t getBlockedCount(SignalId id) const;
+    void setCondition(SignalRef id, bool (*cond)());
+    void setSignalConstraints(SignalRef id, uint16_t minIntervalMs, bool (*cond)() = nullptr);
+    uint8_t getBlockedCount(SignalRef id) const;
 #endif
 
 #if SS_ENABLE_DEBOUNCING
     // True (trailing-edge) debounce: fires once, quietMs after the LAST emit of
     // a burst, carrying the last payload. quietMs = 0 disables it.
-    bool setDebounce(SignalId id, uint16_t quietMs);
+    bool setDebounce(SignalRef id, uint16_t quietMs);
 #endif
 
 #if SS_ENABLE_DEPENDENCIES
     // "id may only fire after prereq has fired".
     //   timeoutMs : prerequisite expires this long after it fired (0 = never)
     //   consume   : the prerequisite is used up each time `id` fires
-    bool addEventDependency(SignalId id, SignalId prereq, uint32_t timeoutMs = 0, bool consume = false);
+    bool addEventDependency(SignalRef id, SignalRef prereq, uint32_t timeoutMs = 0, bool consume = false);
     // "id may only fire while cond() is true".
-    bool addStateDependency(SignalId id, bool (*cond)());
+    bool addStateDependency(SignalRef id, bool (*cond)());
     // both of the above
-    bool addHybridDependency(SignalId id, SignalId prereq, bool (*cond)(), uint32_t timeoutMs = 0, bool consume = false);
-    void satisfyDependency(SignalId prereq);               // manually mark prereq as having fired
-    void unsatisfyDependency(SignalId prereq);             // manually reset it
-    bool areDependenciesMet(SignalId id);
+    bool addHybridDependency(SignalRef id, SignalRef prereq, bool (*cond)(), uint32_t timeoutMs = 0, bool consume = false);
+    void satisfyDependency(SignalRef prereq);               // manually mark prereq as having fired
+    void unsatisfyDependency(SignalRef prereq);             // manually reset it
+    bool areDependenciesMet(SignalRef id);
 #endif
 
 #if SS_ENABLE_SCHEDULING
     // Emit `id` after delayMs, then (with repeat) every intervalMs. Both <= ~24 days.
     // Returns a handle or SS_INVALID_HANDLE. Finished one-shot entries are recycled.
-    SchedHandle schedule(SignalId id, uint32_t delayMs, Arg arg = Arg(), bool repeat = false, uint32_t intervalMs = 0);
+    SchedHandle schedule(SignalRef id, uint32_t delayMs, Arg arg = Arg(), bool repeat = false, uint32_t intervalMs = 0);
     bool cancel(SchedHandle h);
-    uint8_t cancelAll(SignalId id);                        // returns how many were cancelled
+    uint8_t cancelAll(SignalRef id);                        // returns how many were cancelled
 #endif
 
 #if SS_ENABLE_CHAINS
     // When `trigger` fires, emit each of sigs[] (after delaysMs[i]; 0 = immediately queued).
-    bool addChain(SignalId trigger, const SignalId* sigs, const uint16_t* delaysMs, uint8_t count);
+    bool addChain(SignalRef trigger, const SignalId* sigs, const uint16_t* delaysMs, uint8_t count);
 #endif
 
 #if SS_ENABLE_RECORDING
@@ -237,10 +251,10 @@ public:
     // heartbeat: once it has fired, the signal must keep firing at least every
     // timeoutMs. Only events that fire count: one blocked by a rule neither
     // starts nor stops a watchdog. timeoutMs is 1 ms .. about 24 days.
-    bool addWatchdog(SignalId trigger, SignalId expected, uint32_t timeoutMs, SignalId fault);
-    void armWatchdog(SignalId expected);       // start waiting now, without the trigger
-    void disarmWatchdog(SignalId expected);    // stop waiting (e.g. the machine was stopped)
-    bool isWatchdogArmed(SignalId expected) const;
+    bool addWatchdog(SignalRef trigger, SignalRef expected, uint32_t timeoutMs, SignalRef fault);
+    void armWatchdog(SignalRef expected);       // start waiting now, without the trigger
+    void disarmWatchdog(SignalRef expected);    // stop waiting (e.g. the machine was stopped)
+    bool isWatchdogArmed(SignalRef expected) const;
 #endif
 
 #if SS_ENABLE_INPUTS
@@ -248,7 +262,7 @@ public:
     //
     // watchPin: emits `sig` with Arg::Int(HIGH or LOW) each time the pin changes
     // level and then stays there for the debounce time. Set the pin's mode yourself.
-    bool watchPin(uint8_t pin, SignalId sig);
+    bool watchPin(uint8_t pin, SignalRef sig);
     // addButton: a push button between `pin` and GND (this switches the internal
     // pull-up on). onClick fires for a short press. onLongPress fires once while the
     // button is still held after the long-press time, and the release after it is
@@ -256,7 +270,7 @@ public:
     // release to be sure no second press follows, and two quick presses give one
     // onDoubleClick and no click. Pass SS_NONE for any you do not need. Each event
     // carries the pin number (Arg::Uint), so one slot can serve several buttons.
-    bool addButton(uint8_t pin, SignalId onClick, SignalId onLongPress = SS_NONE, SignalId onDoubleClick = SS_NONE);
+    bool addButton(uint8_t pin, SignalRef onClick, SignalRef onLongPress = SS_NONE, SignalRef onDoubleClick = SS_NONE);
     // Times used by every input. Defaults: 30 ms debounce, 800 ms long press,
     // 300 ms double click.
     void setButtonTiming(uint16_t debounceMs, uint16_t longPressMs, uint16_t doubleClickMs);
@@ -264,7 +278,7 @@ public:
 
 #if SS_ENABLE_PERFORMANCE
     void enablePerformanceMonitoring(bool enable) { perfEnabled = enable; }
-    bool getStats(SignalId id, uint16_t& fireCount, uint32_t& avgMicros) const;
+    bool getStats(SignalRef id, uint16_t& fireCount, uint32_t& avgMicros) const;
 #endif
 
 #if SS_ENABLE_SLOW_WATCH

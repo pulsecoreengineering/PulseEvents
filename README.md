@@ -448,7 +448,8 @@ and debounce. For the interrupt test, connect one jumper wire between these two 
 | Board | Wire from | to |
 |---|---|---|
 | Uno, Nano, Mega, Nano Every | pin 9 | pin 2 |
-| ESP32 | GPIO 25 | GPIO 26 |
+| ESP32 (DevKit, WROOM and ESP32-S boards) | GPIO 18 | GPIO 19 |
+| ESP32-S2, S3, C3, C6 | GPIO 4 | GPIO 5 |
 | ESP8266 | GPIO 14 (D5) | GPIO 12 (D6) |
 | Raspberry Pi Pico | GP15 | GP14 |
 
@@ -456,6 +457,8 @@ The first pin then makes a fast on/off signal (PWM) by itself, so interrupts arr
 moments while the main loop is busy with SignalSlot. The test checks that no event is lost, doubled
 or delivered out of order. If you use other pins, change `PWM_PIN` and `IRQ_PIN` at the top of the
 sketch. If a check fails, please report the output together with the name of your board.
+
+Board makers print pin names differently: GPIO 18 can appear as 18, D18, IO18, P18 or G18.
 
 ## When something does not work
 

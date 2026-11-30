@@ -16,8 +16,12 @@
 
 // PWM_PIN must support analogWrite(), IRQ_PIN must support attachInterrupt().
 // Change them if your board needs other pins.
-#if defined(ESP32)
-const uint8_t PWM_PIN = 25, IRQ_PIN = 26;
+#if defined(ESP32) && (defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3) || \
+                       defined(CONFIG_IDF_TARGET_ESP32C3) || defined(CONFIG_IDF_TARGET_ESP32C6) || \
+                       defined(CONFIG_IDF_TARGET_ESP32H2))
+const uint8_t PWM_PIN = 4, IRQ_PIN = 5;      // ESP32-S2, S3, C3, C6, H2
+#elif defined(ESP32)
+const uint8_t PWM_PIN = 18, IRQ_PIN = 19;    // classic ESP32: DevKit, WROOM, ESP32-S boards
 #elif defined(ESP8266)
 const uint8_t PWM_PIN = 14, IRQ_PIN = 12;    // D5 -> D6 on most boards
 #elif defined(ARDUINO_ARCH_RP2040)

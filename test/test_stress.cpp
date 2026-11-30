@@ -85,7 +85,7 @@ void act(bool inSlot) {
 void run_stress_tests() {
     printf("stress: random operations, also from inside slots\n");
     const int seeds = 30, steps = 4000;
-    int overfull = 0, wedged = 0;
+    int overfull = 0, wedged = 0, badPeak = 0;
     for (int seed = 1; seed <= seeds; seed++) {
         rngState = (uint32_t)seed * 2654435761u;
         SignalSlot bus; S = &bus; quiet = false; fires = 0; g_millis = 0;
@@ -95,6 +95,8 @@ void run_stress_tests() {
             g_millis += rnd(20);
             bus.update();
             if (bus.queuedEvents() > SS_QUEUE_SIZE) overfull++;
+            if (bus.peakQueued() > SS_QUEUE_SIZE || bus.peakQueued() < bus.queuedEvents()) badPeak++;
+            if (bus.peakSlots() > SS_MAX_SLOTS) badPeak++;
         }
         // The bus must still dispatch: with slots quiet and timers stopped, one more
         // event has to leave the queue. A bus stuck mid-dispatch keeps it forever.
@@ -120,6 +122,7 @@ void run_stress_tests() {
         if (fires != before + 1) { wedged++; printf("  seed %d: no dispatch after reset\n", seed); }
     }
     CHECK(overfull == 0);
+    CHECK(badPeak == 0);
     CHECK(wedged == 0);
     printf("  %d seeds x %d steps\n", seeds, steps);
 }

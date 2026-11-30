@@ -104,6 +104,7 @@ bool SignalSlot::addSlot(const Slot& s, uint8_t prio) {
     if (dispatchLevel) {
         slots[slotCount++] = ns;
         slotsDirty = true;
+        if (slotCount > slotPeak) slotPeak = slotCount;
         return true;
     }
 
@@ -116,6 +117,7 @@ bool SignalSlot::addSlot(const Slot& s, uint8_t prio) {
 #endif
     slots[pos] = ns;
     slotCount++;
+    if (slotCount > slotPeak) slotPeak = slotCount;
     return true;
 }
 
@@ -222,6 +224,7 @@ bool SS_ISR_ATTR SignalSlot::enqueue(SignalId id, const Arg& arg, uint8_t depth)
         queue[qTail].depth = depth;
         if (++qTail >= SS_QUEUE_SIZE) qTail = 0;
         qCount++;
+        if (qCount > qPeak) qPeak = qCount;
         ok = true;
     } else {
         if (dropped < 0xFFFF) dropped++;
@@ -252,6 +255,17 @@ uint16_t SignalSlot::droppedEvents() const {
     uint16_t d = dropped;
     SS_EXIT();
     return d;
+}
+
+void SignalSlot::resetPeaks() {
+    SS_CRIT_VAR;
+    SS_ENTER();
+    qPeak = qCount;                               // emitFromISR also updates it
+    SS_EXIT();
+    slotPeak = slotCount;
+#if SS_ENABLE_SCHEDULING
+    schedPeak = activeScheduled();
+#endif
 }
 
 // ---------------------------------------------------------------
@@ -565,11 +579,19 @@ SchedHandle SignalSlot::schedule(SignalId id, uint32_t delayMs, Arg arg, bool re
             s.sig = id;
             s.gen++;
             s.flags = SCHED_ACTIVE | ((repeat && intervalMs) ? SCHED_REPEAT : 0);
+            uint8_t active = activeScheduled();
+            if (active > schedPeak) schedPeak = active;
             return (SchedHandle)(((SchedHandle)s.gen << 8) | i);
         }
     }
     diag(SS_DIAG_SCHED_FULL, id, 0);
     return SS_INVALID_HANDLE;
+}
+
+uint8_t SignalSlot::activeScheduled() const {
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < SS_MAX_SCHEDULED; i++) if (sched[i].flags & SCHED_ACTIVE) n++;
+    return n;
 }
 
 bool SignalSlot::cancel(SchedHandle h) {
@@ -717,8 +739,10 @@ void SignalSlot::printName(Print& out, SignalId id) {
 
 void SignalSlot::printSystemState(Print& out) {
     out.println(F("=== SignalSlot ==="));
-    out.print(F("slots: ")); out.print((int)slotCount); out.print('/'); out.println((int)SS_MAX_SLOTS);
+    out.print(F("slots: ")); out.print((int)slotCount); out.print('/'); out.print((int)SS_MAX_SLOTS);
+    out.print(F("  peak ")); out.println((int)slotPeak);
     out.print(F("queue: ")); out.print((int)qCount); out.print('/'); out.print((int)SS_QUEUE_SIZE);
+    out.print(F("  peak ")); out.print((int)qPeak);
     out.print(F("  dropped: ")); out.println((unsigned)droppedEvents());
 
     for (uint8_t id = 0; id < SS_MAX_SIGNALS; id++) {
@@ -729,8 +753,8 @@ void SignalSlot::printSystemState(Print& out) {
         out.print(F(": ")); out.print((int)c); out.println(F(" slot(s)"));
     }
 #if SS_ENABLE_SCHEDULING
-    { uint8_t a = 0; for (uint8_t i = 0; i < SS_MAX_SCHEDULED; i++) if (sched[i].flags & SCHED_ACTIVE) a++;
-      out.print(F("scheduled: ")); out.print((int)a); out.print('/'); out.println((int)SS_MAX_SCHEDULED); }
+    out.print(F("scheduled: ")); out.print((int)activeScheduled()); out.print('/'); out.print((int)SS_MAX_SCHEDULED);
+    out.print(F("  peak ")); out.println((int)schedPeak);
 #endif
 #if SS_ENABLE_DEPENDENCIES
     out.print(F("dependencies: ")); out.println((int)depCount);

@@ -211,6 +211,17 @@ public:
     void     printSystemState(Print& out = Serial);
     static uint32_t getFreeRAM();                          // 0 if the platform can't tell
 
+    // Peaks: the most that was in use at the same time since start (or since
+    // resetPeaks()). Compare them with SS_QUEUE_SIZE, SS_MAX_SLOTS and
+    // SS_MAX_SCHEDULED to size those settings. Rules, dependencies and chains are
+    // never freed, so their current counts (printSystemState) are their peaks.
+    uint8_t  peakQueued() const    { return qPeak; }
+    uint8_t  peakSlots() const     { return slotPeak; }
+#if SS_ENABLE_SCHEDULING
+    uint8_t  peakScheduled() const { return schedPeak; }
+#endif
+    void     resetPeaks();                                 // start again from what is in use now
+
 private:
     // ---- slot storage (one shared pool; kept sorted by priority) ----
     enum { K_PLAIN = 0, K_ARG, K_CTX, K_FULL, K_STR };
@@ -281,12 +292,15 @@ private:
     Event    queue[SS_QUEUE_SIZE];
     uint8_t  qHead, qTail, qCount;
     uint16_t dropped;
+    uint8_t  qPeak;                       // most events queued at once
+    uint8_t  slotPeak;                    // most slots in use at once
 
 #if SS_ENABLE_CONSTRAINTS || SS_ENABLE_PERFORMANCE
     Meta     meta[SS_MAX_SIGNALS];
 #endif
 #if SS_ENABLE_SCHEDULING
     Sched    sched[SS_MAX_SCHEDULED];
+    uint8_t  schedPeak;                   // most schedules active at once
 #endif
 #if SS_ENABLE_DEBOUNCING
     Debounce deb[SS_MAX_DEBOUNCE];
@@ -338,6 +352,7 @@ private:
     void printName(Print& out, SignalId id);
 #if SS_ENABLE_SCHEDULING
     void serviceScheduler(uint32_t now);
+    uint8_t activeScheduled() const;
 #endif
 #if SS_ENABLE_DEBOUNCING
     void serviceDebounce(uint32_t now);

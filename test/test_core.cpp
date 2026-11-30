@@ -606,6 +606,32 @@ static void test_perf_and_info() {
     CHECK(SignalSlot::getFreeRAM() == 0);            // host: "unknown"
 }
 
+static void test_peaks() {
+    printf("usage peaks\n");
+    resetGlobals(); SignalSlot ss;
+    CHECK(ss.peakQueued() == 0 && ss.peakSlots() == 0);
+    ss.connect(SIG_A, slotA); ss.connect(SIG_B, slotB); ss.connect(SIG_C, slotC);
+    ss.disconnect(SIG_C);
+    CHECK(ss.peakSlots() == 3);                      // the most at once, not the 2 now
+    for (int i = 0; i < 4; i++) ss.emit(SIG_A);
+    ss.update();
+    CHECK(ss.queuedEvents() == 0 && ss.peakQueued() == 4);
+#if SS_ENABLE_SCHEDULING
+    ss.schedule(SIG_A, 10); ss.schedule(SIG_A, 20);
+    advance(ss, 30);
+    CHECK(ss.peakScheduled() == 2);
+#endif
+    ss.resetPeaks();                                 // measure again from what is in use now
+    CHECK(ss.peakQueued() == 0 && ss.peakSlots() == 2);
+#if SS_ENABLE_SCHEDULING
+    CHECK(ss.peakScheduled() == 0);
+#endif
+    for (int i = 0; i < SS_QUEUE_SIZE + 2; i++) ss.emitFromISR(SIG_A);
+    CHECK(ss.peakQueued() == SS_QUEUE_SIZE);         // a full queue peaks at its size
+    Print out; ss.printSystemState(out);
+    CHECK(out.buf.find("  peak 2") != std::string::npos);   // slots
+}
+
 void run_stress_tests();
 
 int main() {
@@ -631,6 +657,7 @@ int main() {
     test_hooks();
     test_slow_slot_watch();
     test_perf_and_info();
+    test_peaks();
     run_stress_tests();
     printf("\n%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

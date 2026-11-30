@@ -1004,6 +1004,10 @@ uint32_t SignalSlot::getFreeRAM() { return 0; }
 #endif
 
 void SignalSlot::printName(Print& out, SignalId id) {
+    if (flashNameFn) {
+        const __FlashStringHelper* fn = flashNameFn(id);
+        if (fn) { out.print(fn); return; }
+    }
     const char* n = nameFn ? nameFn(id) : nullptr;
     if (n) out.print(n);
     else { out.print('#'); out.print((int)id); }

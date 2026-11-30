@@ -89,6 +89,8 @@ enum SSDiag {
 
 typedef void (*SSDiagFn)(uint8_t code, SignalId id, uint8_t detail);
 typedef const char* (*SSNameFn)(SignalId id);          // optional, for printing only
+// Same, returning F("...") text: on AVR the names then stay in flash, not RAM.
+typedef const __FlashStringHelper* (*SSFlashNameFn)(SignalId id);
 typedef bool (*SSBeforeHook)(SignalId id, Arg& arg);   // return false to block
 typedef void (*SSAfterHook)(SignalId id, Arg arg);
 
@@ -284,7 +286,9 @@ public:
     // Diagnostics / info
     // -----------------------------------------------------------
     void setDiagnosticsCallback(SSDiagFn fn) { diagFn = fn; }
-    void setNameResolver(SSNameFn fn)        { nameFn = fn; }   // printing only
+    // Names for printSystemState(). Return nullptr for a signal without a name.
+    void setNameResolver(SSNameFn fn)        { nameFn = fn; flashNameFn = nullptr; }
+    void setNameResolver(SSFlashNameFn fn)   { flashNameFn = fn; nameFn = nullptr; }
 
     uint8_t  queuedEvents() const { return qCount; }
     uint16_t droppedEvents() const;                        // safe to call while ISRs emit
@@ -444,6 +448,7 @@ private:
 #endif
     SSDiagFn diagFn;
     SSNameFn nameFn;
+    SSFlashNameFn flashNameFn;
 
     // ---- internals ----
     void init();

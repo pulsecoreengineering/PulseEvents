@@ -972,6 +972,30 @@ static void test_wide_arg() {
 #endif
 }
 
+static const char* ramName(SignalId id) { return id == SIG_A ? "alpha" : nullptr; }
+static const __FlashStringHelper* flashName(SignalId id) {
+    switch (id) {
+        case SIG_A: return F("start");
+        case SIG_B: return F("stop");
+        default:    return nullptr;
+    }
+}
+
+static void test_names() {
+    printf("signal names for printSystemState, in RAM or flash\n");
+    resetGlobals(); SignalSlot ss;
+    ss.connect(SIG_A, slotA); ss.connect(SIG_B, slotB); ss.connect(SIG_C, slotC);
+    ss.setNameResolver(flashName);
+    Print out; ss.printSystemState(out);
+    CHECK(out.buf.find("start: 1 slot(s)") != std::string::npos);
+    CHECK(out.buf.find("stop: 1 slot(s)") != std::string::npos);
+    CHECK(out.buf.find("#2: 1 slot(s)") != std::string::npos);    // no name: its number
+    ss.setNameResolver(ramName);                     // switching back replaces the flash one
+    Print out2; ss.printSystemState(out2);
+    CHECK(out2.buf.find("alpha: 1 slot(s)") != std::string::npos);
+    CHECK(out2.buf.find("start") == std::string::npos);
+}
+
 static void test_peaks() {
     printf("usage peaks\n");
     resetGlobals(); SignalSlot ss;
@@ -1028,6 +1052,7 @@ int main() {
     test_inputs();
     test_watchdogs();
     test_wide_arg();
+    test_names();
     test_ms_until_next();
     test_peaks();
     run_stress_tests();

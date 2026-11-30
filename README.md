@@ -9,7 +9,8 @@ It also has ready-made rules for jobs people usually write by hand: ignore butto
 how often something can run, do something later or every few seconds, and "only allow B after A".
 
 It never uses `new` or `malloc`, and it fits on an Arduino Uno: with the default settings it
-takes 396 bytes of RAM and about 3.5 KB of flash.
+takes 448 bytes of RAM, and from about 2.9 KB of flash for a small sketch to 5.3 KB when every
+default feature is in use.
 
 ## Status
 
@@ -17,8 +18,8 @@ This is version 1.0.0, the first release.
 
 - Every change is compiled for Arduino Uno, Mega 2560, Nano Every, ESP32, ESP8266 and Raspberry
   Pi Pico.
-- The tests run on a computer in 16 different settings, with memory error checking turned on.
-  With every feature on that is 238 checks, including a randomized stress test.
+- The tests run on a computer in 19 different settings, with memory error checking turned on.
+  With every default feature on that is 337 checks, including a randomized stress test.
 - It has not been run on real boards yet. The SelfTest example checks it on your board in about
   10 seconds (see [Check it on your board](#check-it-on-your-board)).
 
@@ -89,6 +90,15 @@ an event does not need to know what should happen next. Later you can connect mo
 `SIG_TOGGLE`, add a rule to it, or emit it from a timer or an interrupt, and the code above stays
 the same.
 
+If you prefer a scoped enum, that works the same way, with no casts:
+
+```cpp
+enum class Sig : SignalId { Toggle, Count };
+
+ss.connect(Sig::Toggle, toggleLed);
+ss.emit(Sig::Toggle);
+```
+
 Two things to remember from the start:
 
 - `emit()` only writes the event down. Nothing runs until `ss.update()`, so call it in every pass
@@ -128,6 +138,11 @@ ss.emit(SIG_TEMP, Arg::Float(23.5));
 Numbers are copied, so sending a local variable is fine. Text and pointers are not copied: the
 text or data must still exist when the slot runs. Text in quotes, like `"hello"`, always does.
 
+Need two numbers at once, a 64-bit number or a `double`? Turn on `SS_ENABLE_WIDE_ARG` (see
+[Settings](#settings-and-memory)). The value then grows to 8 bytes and gains `Arg::Pair(x, y)`
+(read `a.xy.x` and `a.xy.y`), `Arg::Long` (`a.l`), `Arg::ULong` (`a.ul`) and `Arg::Double` (`a.d`).
+On AVR a `double` is the same as a `float`.
+
 ### 2. Do something later, or again and again
 
 `schedule()` emits a signal after a delay, and can repeat it. This is "Blink" without `delay()`:
@@ -151,42 +166,59 @@ how often to repeat (ms). `schedule()` returns a handle; pass it to `ss.cancel(h
 that one schedule, or call `ss.cancelAll(SIG_BLINK)` to stop all of them for a signal. Delays and
 repeat times can be up to about 24 days. On an Uno, 4 schedules can be active at once.
 
-### 3. Clean up a bouncy button (debounce)
+### 3. Read a button
 
-A push button does not switch cleanly. For a few milliseconds the contact flickers on and off,
-so one press can look like many. Debounce waits until the flickering stops, then fires once.
+A push button does not switch cleanly: for a few milliseconds the contact flickers, so one press
+can look like many. `addButton()` deals with that and turns presses into signals.
 
 ```cpp
-const int BUTTON_PIN = 2;              // button between pin 2 and GND
-enum Sig : SignalId { SIG_BUTTON, SIG_COUNT };
+enum Sig : SignalId { SIG_CLICK, SIG_HOLD, SIG_DOUBLE, SIG_COUNT };
 
-void onButton(Arg a) {
-  if (a.i == LOW) Serial.println("pressed");    // the pin's level once it settled
-  else            Serial.println("released");
-}
+void onClick()  { Serial.println("click"); }
+void onHold()   { Serial.println("long press"); }
+void onDouble() { Serial.println("double click"); }
 
 void setup() {
   Serial.begin(115200);
-  pinMode(BUTTON_PIN, INPUT_PULLUP);
-  ss.connect(SIG_BUTTON, onButton);
-  ss.setDebounce(SIG_BUTTON, 30);      // fire once, 30 ms after the last change
+  ss.connect(SIG_CLICK, onClick);
+  ss.connect(SIG_HOLD, onHold);
+  ss.connect(SIG_DOUBLE, onDouble);
+  ss.addButton(2, SIG_CLICK, SIG_HOLD, SIG_DOUBLE);   // button between pin 2 and GND
 }
 
 void loop() {
-  static int lastLevel = HIGH;
-  int level = digitalRead(BUTTON_PIN);
-  if (level != lastLevel) {            // report every change, flickers included
-    lastLevel = level;
-    ss.emit(SIG_BUTTON, Arg::Int(level));
-  }
-  ss.update();
+  ss.update();                         // the button is read here
 }
 ```
 
-Every flicker is emitted, but `onButton()` runs only once per press and once per release, with
-the level the pin settled on.
+You get a click for a short press, when the button is let go. A long press fires once while the
+button is still held after 0.8 seconds, and letting go after it is not a click. Two presses within
+0.3 seconds give one double click and no click. Because a click then has to wait 0.3 seconds to be
+sure no second press is coming, leave out the double-click signal if you do not need it, and clicks
+come straight away. Leave out any signal you do not need: `ss.addButton(2, SIG_CLICK)` reports
+only clicks.
 
-### 4. Limit how often, and when, something runs
+`ss.setButtonTiming(30, 800, 300)` changes the debounce, long-press and double-click times (ms).
+Each event carries the pin number (`a.u`), so one slot can serve several buttons. For a switch or
+sensor where only the level matters, `ss.watchPin(pin, SIG_DOOR)` emits `SIG_DOOR` with `HIGH` or
+`LOW` (`a.i`) each time the pin changes and stays changed for the debounce time; set its mode with
+`pinMode()` yourself. An Uno has room for 2 buttons or watched pins, a Mega for 4 and 32-bit
+boards for 8. They are read in `update()`, so `loop()` must come round at least every few
+milliseconds.
+
+### 4. Ignore bursts (debounce)
+
+`setDebounce()` does the same waiting for any signal, whoever emits it: the signal fires once, a
+set time after the last event of a burst, with the last value.
+
+```cpp
+ss.setDebounce(SIG_DOOR_SENSOR, 50);   // fire once, 50 ms after the last report
+```
+
+Use it for a sensor that sends many readings in a row, or a switch you read yourself. Buttons
+added with `addButton()` are already debounced.
+
+### 5. Limit how often, and when, something runs
 
 A throttle lets a signal through at most once in a given time. The first one passes right away;
 the rest are dropped until the time is up.
@@ -207,7 +239,7 @@ Debounce and throttle both reduce how often a slot runs, but they behave differe
 waits for things to go quiet and then fires once with the last value. Throttle fires the first
 event at once and ignores the rest for a while.
 
-### 5. Allow B only after A (dependencies)
+### 6. Allow B only after A (dependencies)
 
 ```cpp
 ss.addEventDependency(SIG_RUN, SIG_HOMED);   // SIG_RUN is ignored until SIG_HOMED has happened
@@ -226,7 +258,7 @@ ss.addEventDependency(SIG_RUN, SIG_HOMED, 0, true);   // each SIG_HOMED allows o
 An event that a rule blocks does not count as having happened. If SIG_HOMED is throttled and gets
 dropped, SIG_RUN stays blocked.
 
-### 6. Notice when something does not happen (watchdogs)
+### 7. Notice when something does not happen (watchdogs)
 
 Some faults show up as silence: a valve was told to open, but its limit switch never reports that
 it did. A watchdog waits for the second event and complains if it does not come in time.
@@ -260,7 +292,7 @@ example when the machine is switched off.
 As with dependencies, only events that actually fire count: a blocked SIG_VALVE_OPEN does not
 start the timer. An Uno has room for 2 watchdogs, a Mega for 4 and 32-bit boards for 8.
 
-### 7. One event starts others (chains)
+### 8. One event starts others (chains)
 
 A chain emits other signals when one fires, each after its own delay.
 
@@ -273,7 +305,7 @@ ss.addChain(SIG_START, steps, delays, 2);
 Chains are off on the Uno to save memory. See [Settings](#settings-and-memory) to turn them on.
 Each step's delay can be up to 65,535 ms.
 
-### 8. Events from interrupts
+### 9. Events from interrupts
 
 An interrupt function must be short and must not use `Serial`. Inside it, call `emitFromISR()`:
 it only writes the event down, and your slots run later in `update()`, where they can do anything.
@@ -291,7 +323,12 @@ attachInterrupt(digitalPinToInterrupt(2), onPinChange, FALLING);
 come faster than `loop()` handles them, the queue fills up and extra events are dropped and
 counted; `ss.droppedEvents()` tells you how many.
 
-### 9. Run the slots right now
+When only the newest value matters, such as an encoder position or a sensor reading, call
+`ss.setLatestOnly(SIG_POSITION)`. At most one event of that signal then waits in the queue: a
+new one replaces the value of the waiting one instead of taking another place, so a fast source
+cannot fill the queue.
+
+### 10. Run the slots right now
 
 `emit()` waits for the next `update()`. `emitNow()` runs the slots immediately, before it returns.
 Use it from normal code only, never from an interrupt.
@@ -303,7 +340,7 @@ ss.emitNow(SIG_STOP);
 If slots keep calling `emitNow()` inside each other, SignalSlot stops after 8 levels so the stack
 cannot overflow, and `emitNow()` returns `false`.
 
-### 10. More ways to connect slots
+### 11. More ways to connect slots
 
 Several slots can share one signal. Give a priority as the last value to choose the order: higher
 runs first, the default is 5, and equal priorities run in the order you connected them.
@@ -327,7 +364,13 @@ slot disconnected during an event stops at once: if it had not run yet, it does 
 event. `ss.reset()` clears everything; called from inside a slot, it waits until that event has
 finished.
 
-### 11. Record and play back
+`connect()` returns a handle. Keep it to remove exactly that slot later with
+`ss.disconnectSlot(handle)`. A handle of 0 (`SS_NO_SLOT`) means the slot could not be added.
+`ss.connectOnce(SIG_READY, startUp)` connects a slot that runs the first time the signal fires and
+then removes itself. `ss.mute(SIG_X)` makes a signal do nothing until `ss.unmute(SIG_X)`; its
+slots stay connected.
+
+### 12. Record and play back
 
 SignalSlot can record the events that fire, with their timing, and replay them later. This helps
 when you test a sketch: record a sequence once, then replay it as often as you like.
@@ -342,7 +385,7 @@ ss.startPlayback(2.0);    // replay at double speed
 Playback runs inside `update()`, so the rest of the sketch keeps working while it plays. Recording
 is off on the Uno to save memory; see [Settings](#settings-and-memory).
 
-### 12. Sleep while nothing is due
+### 13. Sleep while nothing is due
 
 `ss.msUntilNext()` tells you how many milliseconds can pass before `update()` has timed work again:
 a schedule, a debounce, a playback step or a watchdog. It returns 0 when there is work right now,
@@ -396,7 +439,7 @@ sketch. If a check fails, please report the output together with the name of you
 | Nothing happens | `ss.update()` is missing from `loop()`, or something in `loop()` blocks, such as a long `delay()`. |
 | Some events are lost | The queue was full. Check `ss.droppedEvents()`, call `update()` more often, or make `SS_QUEUE_SIZE` bigger. |
 | A signal never fires | A rule blocked it. `ss.getBlockedCount(SIG_X)` tells you how many times. |
-| `connect()` returns `false` | All slots are used (`SS_MAX_SLOTS`), or the signal number is too big (`SS_MAX_SIGNALS`, 8 on an Uno). |
+| `connect()` returns 0 | All slots are used (`SS_MAX_SLOTS`), or the signal number is too big (`SS_MAX_SIGNALS`, 8 on an Uno). |
 | Link error `SignalSlot_settings_differ_from_library<...>` | A setting was `#define`d in the sketch. See [Settings](#settings-and-memory). |
 
 To find out about problems as they happen, give SignalSlot a function to call:
@@ -417,47 +460,65 @@ ss.setDiagnosticsCallback(onProblem);
 | 2 `SS_DIAG_CHAIN_DEPTH` | A loop of events was stopped (A emits B, B emits A, ...), or `emitNow()` nested too deep. |
 | 3 `SS_DIAG_SLOW_SLOT` | A slot took longer than the limit set with `setSlowSlotThreshold()`. |
 | 4 `SS_DIAG_BAD_SIGNAL` | A signal number was too big. |
-| 5 `SS_DIAG_POOL_FULL` | No room for another slot, rule, dependency, chain or watchdog. |
+| 5 `SS_DIAG_POOL_FULL` | No room for another slot, rule, dependency, chain, watchdog or input. |
 | 6 `SS_DIAG_SCHED_FULL` | No room for another schedule. |
 | 7 `SS_DIAG_WATCHDOG` | A watchdog ran out. The signal number is the one it waited for. |
 
-`ss.printSystemState()` prints an overview to `Serial`: how many slots, schedules and watchdogs
-are in use, how full the queue is, the most of each that was ever in use at once, and how many
-events were dropped.
+`ss.printSystemState()` prints an overview to `Serial`: how many slots, schedules, watchdogs and
+inputs are in use, how full the queue is, the most of each that was ever in use at once, and how
+many events were dropped. Signals appear as numbers unless you give them names. Return
+`F("...")` names, and on an Uno they stay in flash instead of using RAM:
+
+```cpp
+const __FlashStringHelper* signalName(SignalId id) {
+  switch (id) {
+    case SIG_START: return F("start");
+    case SIG_STOP:  return F("stop");
+    default:        return nullptr;
+  }
+}
+
+// in setup()
+ss.setNameResolver(signalName);
+```
 
 ## Settings and memory
 
 SignalSlot picks its sizes from the board, so most sketches need no settings at all.
 
-| Preset | Chosen for | Signals | Slots | Queue | Schedules | Watchdogs | RAM | Flash |
-|---|---|---|---|---|---|---|---|---|
-| TINY | AVR with up to 2.5 KB RAM: Uno, Nano, Pro Mini, Leonardo, ATtiny | 8 | 12 | 6 | 4 | 2 | 396 B | 3.5 KB |
-| SMALL | AVR with up to 8 KB RAM: Mega 2560, Nano Every | 16 | 32 | 16 | 8 | 4 | 1,237 B | 5.3 KB |
-| LARGE | ESP32, ESP8266, Pico and other 32-bit boards, bigger AVR | 32 | 64 | 32 | 16 | 8 | 3,600 B on Cortex-M | not measured |
+| Preset | Chosen for | Signals | Slots | Queue | Schedules | Watchdogs | Inputs | RAM | Flash |
+|---|---|---|---|---|---|---|---|---|---|
+| TINY | AVR with up to 2.5 KB RAM: Uno, Nano, Pro Mini, Leonardo, ATtiny | 8 | 12 | 6 | 4 | 2 | 2 | 448 B | 5.3 KB |
+| SMALL | AVR with up to 8 KB RAM: Mega 2560, Nano Every | 16 | 32 | 16 | 8 | 4 | 4 | 1,337 B | 7.0 KB |
+| LARGE | ESP32, ESP8266, Pico and other 32-bit boards, bigger AVR | 32 | 64 | 32 | 16 | 8 | 8 | 3,756 B on Cortex-M | not measured |
 
 RAM is the size of the `SignalSlot` object. Flash is for a small test program that uses every
-feature of the preset, built the way the Arduino IDE builds it (avr-gcc 7.3, `-Os`, LTO).
+feature of the preset, a button included, built the way the Arduino IDE builds it (avr-gcc 7.3,
+`-Os`, LTO). Features you never call are left out of the build: a sketch that only connects and
+emits needs about 2.9 KB on an Uno.
 
 On TINY, chains, recording, performance stats, the slow-slot watch and hooks are off. SMALL has
-everything except performance stats. LARGE has everything. Watchdogs are on in all three. On the Uno, each feature costs this
-much RAM:
+everything except performance stats. LARGE has everything. Watchdogs and inputs are on in all
+three, and the 8-byte payload is off in all three. On the Uno, each feature costs this much RAM:
 
 | Feature | RAM | On in TINY |
 |---|---|---|
-| Core (signals, slots, queue) | 124 B | always |
+| Core (signals, slots, queue) | 141 B | always |
 | Priorities | 12 B | yes |
 | Debounce | 37 B | yes |
 | Dependencies | 57 B | yes |
 | Schedules | 61 B | yes |
 | Throttle and condition | 80 B | yes |
 | Watchdogs | 25 B | yes |
+| Buttons and watched pins | 35 B | yes |
 | Chains | 23 B | no |
 | Recording | 88 B | no |
 | Performance stats | 49 B | no |
 | Slow-slot watch | 8 B | no |
 | Hooks | 4 B | no |
+| 8-byte payload | 52 B | no |
 
-With everything turned on, an Uno uses 568 B. On a chip with 1 KB of RAM or less (ATtiny85,
+With every feature but the 8-byte payload turned on, an Uno uses 620 B. On a chip with 1 KB of RAM or less (ATtiny85,
 ATmega8), even TINY takes a large share, so turn off what you do not need.
 
 ### Finding the right sizes
@@ -472,8 +533,8 @@ Serial.println(ss.peakScheduled());   // most schedules active at once
 
 If a peak reaches its size (`SS_QUEUE_SIZE`, `SS_MAX_SLOTS`, `SS_MAX_SCHEDULED`), make that size
 bigger. If it stays far below, you can make the size smaller and save RAM. `ss.resetPeaks()` starts
-measuring again from what is in use now. Rules, dependencies, chains and watchdogs are never
-removed, so `printSystemState()` already shows their highest count.
+measuring again from what is in use now. Rules, dependencies, chains, watchdogs and inputs are
+never removed, so `printSystemState()` already shows their highest count.
 
 ### Changing a setting
 
@@ -508,10 +569,10 @@ detects this and stops the build with a link error naming `SignalSlot_settings_d
 - Signals are small numbers, so finding a signal's slots needs no text comparison.
 - `emit()` and `emitFromISR()` put the event in a small queue. The queue is protected from
   interrupts for the few instructions it takes to add or remove an event.
-- `update()` first runs schedules, debounce, playback and watchdogs, then handles up to 16 queued events
+- `update()` first runs schedules, debounce, playback, watchdogs and inputs, then handles up to 16 queued events
   (`SS_MAX_EVENTS_PER_UPDATE`), so one `update()` cannot hold up `loop()` for long. Slots never run
   inside an interrupt.
-- The value sent with an event is 4 bytes and is copied into the queue.
+- The value sent with an event is 4 bytes (8 with `SS_ENABLE_WIDE_ARG`) and is copied into the queue.
 - For each event the rules are checked in this order: hook, debounce, condition, throttle,
   dependencies. Only if all of them pass do the slots run.
 - If slots keep emitting each other (A emits B, B emits A), SignalSlot stops the loop after 32
@@ -528,14 +589,19 @@ detects this and stops the build with a link error naming `SignalSlot_settings_d
   the other core. On RP2040 it is not safe from the second core, so use SignalSlot from one core.
   Everything else must be called from one place, normally `setup()`, `loop()` and your slots.
 - Recording keeps up to 24 events on SMALL and 64 on LARGE.
-- Names for `printSystemState()` are optional, through `setNameResolver()`. On AVR, text in
-  quotes uses RAM.
+- Buttons and watched pins are read in `update()`, so a `loop()` that blocks for long misses short
+  presses. `addButton()` expects a button wired to GND.
+- `setLatestOnly()` looks through the queue on each emit of that signal, with interrupts off: at
+  most 6 entries on an Uno and 32 on a 32-bit board.
+- Names for `printSystemState()` are optional, through `setNameResolver()`. On AVR, return
+  `F("...")` names so they stay in flash.
 
 ## Reference
 
 | Area | Functions |
 |---|---|
-| Connect | `connect`, `connectCtx`, `connectMethod`, `connectString`, `connectAll`, `disconnect`, `disconnectCtx` |
+| Connect | `connect`, `connectOnce`, `connectCtx`, `connectMethod`, `connectString`, `connectAll`, `disconnect`, `disconnectCtx`, `disconnectSlot` |
+| Signals | `mute`, `unmute`, `isMuted`, `setLatestOnly`, `isLatestOnly` |
 | Emit | `emit`, `emitFromISR`, `emitNow`, `update`, `msUntilNext` |
 | Throttle and condition | `setThrottle`, `setCondition`, `setSignalConstraints`, `getBlockedCount` |
 | Debounce | `setDebounce` |
@@ -543,6 +609,7 @@ detects this and stops the build with a link error naming `SignalSlot_settings_d
 | Schedules | `schedule`, `cancel`, `cancelAll` |
 | Chains | `addChain` |
 | Watchdogs | `addWatchdog`, `armWatchdog`, `disarmWatchdog`, `isWatchdogArmed` |
+| Inputs | `addButton`, `watchPin`, `setButtonTiming` |
 | Recording | `startRecording`, `stopRecording`, `clearRecording`, `getRecordingCount`, `isRecording`, `startPlayback`, `stopPlayback`, `isPlaying` |
 | Hooks | `setBeforeHook` (can change the value or block the event), `setAfterHook` |
 | Checks | `setDiagnosticsCallback`, `setNameResolver`, `queuedEvents`, `droppedEvents`, `peakQueued`, `peakSlots`, `peakScheduled`, `resetPeaks`, `printSystemState`, `getFreeRAM`, `setSlowSlotThreshold`, `wasSlowSlotDetected`, `getLastSlowSlot`, `enablePerformanceMonitoring`, `getStats` |

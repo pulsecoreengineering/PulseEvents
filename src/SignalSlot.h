@@ -25,10 +25,12 @@
 // ---------------------------------------------------------------
 typedef uint8_t  SignalId;                 // 0 .. SS_MAX_SIGNALS-1
 typedef uint16_t SchedHandle;              // scheduler handle (generation + index)
+typedef uint8_t  SlotHandle;               // returned by connect(); 0 = not connected
 
 static const SignalId    SS_ANY            = 0xFF;    // wildcard (connectAll)
 static const SignalId    SS_NONE           = 0xFE;    // reserved / tombstone
 static const SchedHandle SS_INVALID_HANDLE = 0xFFFF;
+static const SlotHandle  SS_NO_SLOT        = 0;
 static const uint32_t    SS_NO_DEADLINE    = 0xFFFFFFFFUL;   // msUntilNext(): nothing timed is pending
 
 // Put this on your own interrupt handlers that call emitFromISR():
@@ -91,19 +93,25 @@ public:
     // Connecting slots
     // -----------------------------------------------------------
     // Higher priority runs first; equal priority runs in connect order.
-    // Safe to call from inside a slot (takes effect after the current event).
-    bool connect(SignalId id, void (*fn)(),    uint8_t prio = SS_DEFAULT_PRIORITY);
-    bool connect(SignalId id, void (*fn)(Arg), uint8_t prio = SS_DEFAULT_PRIORITY);
-    bool connectCtx(SignalId id, void (*fn)(void* ctx, Arg), void* ctx, uint8_t prio = SS_DEFAULT_PRIORITY);
-    bool connectString(SignalId id, void (*fn)(const char*), uint8_t prio = SS_DEFAULT_PRIORITY);
+    // Safe to call from inside a slot (the new slot first runs on the next event).
+    // Each returns a handle for disconnectSlot(), or SS_NO_SLOT (0) if the slot
+    // could not be added, so `if (ss.connect(...))` still works as a success test.
+    SlotHandle connect(SignalId id, void (*fn)(),    uint8_t prio = SS_DEFAULT_PRIORITY);
+    SlotHandle connect(SignalId id, void (*fn)(Arg), uint8_t prio = SS_DEFAULT_PRIORITY);
+    SlotHandle connectCtx(SignalId id, void (*fn)(void* ctx, Arg), void* ctx, uint8_t prio = SS_DEFAULT_PRIORITY);
+    SlotHandle connectString(SignalId id, void (*fn)(const char*), uint8_t prio = SS_DEFAULT_PRIORITY);
+
+    // Runs the first time the signal fires, then disconnects itself.
+    SlotHandle connectOnce(SignalId id, void (*fn)(),    uint8_t prio = SS_DEFAULT_PRIORITY);
+    SlotHandle connectOnce(SignalId id, void (*fn)(Arg), uint8_t prio = SS_DEFAULT_PRIORITY);
 
     // Wildcard: runs for EVERY fired signal and is told which one.
-    bool connectAll(void (*fn)(void* ctx, SignalId id, Arg), void* ctx = nullptr, uint8_t prio = SS_DEFAULT_PRIORITY);
+    SlotHandle connectAll(void (*fn)(void* ctx, SignalId id, Arg), void* ctx = nullptr, uint8_t prio = SS_DEFAULT_PRIORITY);
 
     // Member-function slots, no heap, no std::function:
     //   ss.connectMethod<Pump, &Pump::onStart>(SIG_START, &pump);
     template <class T, void (T::*M)(Arg)>
-    bool connectMethod(SignalId id, T* obj, uint8_t prio = SS_DEFAULT_PRIORITY) {
+    SlotHandle connectMethod(SignalId id, T* obj, uint8_t prio = SS_DEFAULT_PRIORITY) {
         return connectCtx(id, &methodTrampoline<T, M>, static_cast<void*>(obj), prio);
     }
 
@@ -111,6 +119,16 @@ public:
     bool disconnect(SignalId id, void (*fn)());
     bool disconnect(SignalId id, void (*fn)(Arg));
     bool disconnectCtx(SignalId id, void (*fn)(void*, Arg), void* ctx);
+    // Removes exactly the slot a connect call returned. A handle stays valid until
+    // its slot is removed; after that its number may be given to a new slot.
+    bool disconnectSlot(SlotHandle h);
+
+    // A muted signal is ignored: its events are accepted but blocked before any
+    // rule or slot, and counted in getBlockedCount(). Emitting it does nothing
+    // until unmute(). The slots stay connected.
+    void mute(SignalId id);
+    void unmute(SignalId id);
+    bool isMuted(SignalId id) const;
 
     // -----------------------------------------------------------
     // Emitting
@@ -247,6 +265,7 @@ public:
 private:
     // ---- slot storage (one shared pool; kept sorted by priority) ----
     enum { K_PLAIN = 0, K_ARG, K_CTX, K_FULL, K_STR };
+    enum { K_TYPE = 0x7F, K_ONCE = 0x80 };    // kind = type | K_ONCE for connectOnce
     struct Slot {
         union {
             void (*plain)();
@@ -258,6 +277,7 @@ private:
         void*    ctx;
         SignalId sig;
         uint8_t  kind;
+        uint8_t  uid;                     // what the SlotHandle refers to (slots move)
 #if SS_ENABLE_PRIORITIES
         uint8_t  prio;
 #endif
@@ -313,6 +333,8 @@ private:
     uint8_t  dispatchLevel;
     uint8_t  curDepth;
     bool     resetPending;                // reset() was called from inside a slot
+    uint8_t  lastUid;                     // last slot handle handed out
+    uint8_t  muteBits[(SS_MAX_SIGNALS + 7) / 8];
 
     Event    queue[SS_QUEUE_SIZE];
     uint8_t  qHead, qTail, qCount;
@@ -371,7 +393,7 @@ private:
 
     // ---- internals ----
     void init();
-    bool addSlot(const Slot& s, uint8_t prio);
+    SlotHandle addSlot(Slot& s, uint8_t prio);
     void normalizeSlots();
     bool enqueue(SignalId id, const Arg& arg, uint8_t depth);
     bool dequeue(Event& out);

@@ -20,6 +20,7 @@ SignalSlot* S;
 bool quiet;                       // true: slots stop taking random actions
 unsigned fires;
 SchedHandle handles[8];
+SlotHandle slotHandles[8];
 
 SignalId anyId() { return (SignalId)rnd(SS_MAX_SIGNALS + 2); }   // includes invalid ids
 uint8_t anyPrio() { return (uint8_t)rnd(10); }
@@ -32,11 +33,11 @@ void slotAll(void*, SignalId, Arg)   { fires++; }
 __attribute__((unused)) bool coin()  { return rnd(2) == 0; }
 
 void act(bool inSlot) {
-    switch (rnd(17)) {
+    switch (rnd(18)) {
         case 0:  S->emit(anyId(), Arg::Int((int32_t)rnd(1000))); break;
         case 1:  S->emitNow(anyId()); break;
         case 2:  S->emitFromISR(anyId(), Arg::Uint(rnd(1000))); break;
-        case 3:  S->connect(anyId(), slotPlain, anyPrio()); break;
+        case 3:  slotHandles[rnd(8)] = S->connect(anyId(), slotPlain, anyPrio()); break;
         case 4:  S->connect(anyId(), slotArg, anyPrio()); break;
         case 5:  S->connectCtx(anyId(), slotCtx, nullptr, anyPrio()); break;
         case 6:  if (rnd(8) == 0) S->connectAll(slotAll); else S->disconnect(anyId(), slotPlain); break;
@@ -76,6 +77,13 @@ void act(bool inSlot) {
 #endif
         // reset() is rare from loop() so state can build up, common from inside a slot
         case 15: if (rnd(inSlot ? 6 : 60) == 0) S->reset(); else S->update(); break;
+        case 17: switch (rnd(4)) {
+                     case 0:  slotHandles[rnd(8)] = S->connectOnce(anyId(), slotPlain, anyPrio()); break;
+                     case 1:  S->disconnectSlot(slotHandles[rnd(8)]); break;
+                     case 2:  S->mute(anyId()); break;
+                     default: S->unmute(anyId()); break;
+                 }
+                 break;
 #if SS_ENABLE_WATCHDOGS
         case 16: switch (rnd(3)) {
                      case 0:  S->addWatchdog(anyId(), anyId(), 1 + rnd(300), anyId()); break;
@@ -97,7 +105,7 @@ void run_stress_tests() {
     for (int seed = 1; seed <= seeds; seed++) {
         rngState = (uint32_t)seed * 2654435761u;
         SignalSlot bus; S = &bus; quiet = false; fires = 0; g_millis = 0;
-        for (int i = 0; i < 8; i++) handles[i] = SS_INVALID_HANDLE;
+        for (int i = 0; i < 8; i++) { handles[i] = SS_INVALID_HANDLE; slotHandles[i] = SS_NO_SLOT; }
         for (int step = 0; step < steps; step++) {
             act(false);
             g_millis += rnd(20);

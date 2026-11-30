@@ -751,6 +751,73 @@ static void test_ms_until_next() {
 #endif
 }
 
+static SignalSlot* gOnce;
+static void onceReEmits() { cntA++; gOnce->emitNow(SIG_A); }
+
+static void test_handles_once_mute() {
+    printf("slot handles, connectOnce, mute\n");
+    resetGlobals(); SignalSlot ss;
+    SlotHandle h1 = ss.connect(SIG_A, slotA);
+    SlotHandle h2 = ss.connect(SIG_A, slotAArg);
+    CHECK(h1 != SS_NO_SLOT && h2 != SS_NO_SLOT && h1 != h2);
+    CHECK(ss.disconnectSlot(h1));
+    CHECK(!ss.disconnectSlot(h1));                   // already gone
+    CHECK(!ss.disconnectSlot(SS_NO_SLOT));
+    ss.emit(SIG_A, Arg::Int(5)); ss.update();
+    CHECK(cntA == 1 && lastArg == 5);                // only the Arg slot ran
+    CHECK(ss.connect(SS_MAX_SIGNALS, slotA) == SS_NO_SLOT);
+
+    // a handle still finds its slot after other slots moved around it
+    SlotHandle h3 = ss.connect(SIG_B, slotB, 1);
+    ss.connect(SIG_B, slotC, 9);                     // inserted in front of it
+    ss.disconnect(SIG_A);                            // removed behind it
+    CHECK(ss.disconnectSlot(h3));
+    ss.emit(SIG_B); ss.update();
+    CHECK(cntB == 0 && cntC == 1);
+
+    // connectOnce runs once, then is gone
+    resetGlobals(); SignalSlot o;
+    CHECK(o.connectOnce(SIG_A, slotA) != SS_NO_SLOT);
+    o.connect(SIG_A, slotB);
+    for (int i = 0; i < 3; i++) { o.emit(SIG_A); o.update(); }
+    CHECK(cntA == 1 && cntB == 3);
+    o.connectOnce(SIG_C, slotAArg);
+    o.emit(SIG_C, Arg::Int(9)); o.emit(SIG_C, Arg::Int(10)); o.update();
+    CHECK(cntA == 2 && lastArg == 9);                // the second event finds it gone
+
+    // a once slot that emits its own signal synchronously still runs once
+    resetGlobals(); SignalSlot r; gOnce = &r;
+    r.connectOnce(SIG_A, onceReEmits);
+    r.emitNow(SIG_A);
+    CHECK(cntA == 1);
+
+    // a once slot can be cancelled by its handle before it fires
+    resetGlobals(); SignalSlot c;
+    SlotHandle hc = c.connectOnce(SIG_A, slotA);
+    CHECK(c.disconnectSlot(hc));
+    c.emit(SIG_A); c.update();
+    CHECK(cntA == 0);
+
+    // mute: events are accepted but nothing fires until unmute
+    resetGlobals(); SignalSlot m; m.connect(SIG_A, slotA); m.connect(SIG_B, slotB);
+    m.mute(SIG_A);
+    CHECK(m.isMuted(SIG_A) && !m.isMuted(SIG_B));
+    CHECK(m.emit(SIG_A));
+    m.emit(SIG_B); m.update();
+    m.emitNow(SIG_A);
+    CHECK(cntA == 0 && cntB == 1);
+#if SS_ENABLE_CONSTRAINTS
+    CHECK(m.getBlockedCount(SIG_A) == 2);
+#endif
+    Print out; m.printSystemState(out);
+    CHECK(out.buf.find("muted") != std::string::npos);
+    m.unmute(SIG_A);
+    m.emit(SIG_A); m.update();
+    CHECK(cntA == 1 && !m.isMuted(SIG_A));
+    m.mute(SS_MAX_SIGNALS);                          // out of range: ignored
+    CHECK(!m.isMuted(SS_MAX_SIGNALS));
+}
+
 static void test_peaks() {
     printf("usage peaks\n");
     resetGlobals(); SignalSlot ss;
@@ -802,6 +869,7 @@ int main() {
     test_hooks();
     test_slow_slot_watch();
     test_perf_and_info();
+    test_handles_once_mute();
     test_watchdogs();
     test_ms_until_next();
     test_peaks();

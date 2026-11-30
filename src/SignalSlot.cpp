@@ -87,10 +87,22 @@ void SignalSlot::diag(uint8_t code, SignalId id, uint8_t detail) {
 // ---------------------------------------------------------------
 // Slot pool
 // ---------------------------------------------------------------
-bool SignalSlot::addSlot(const Slot& s, uint8_t prio) {
-    if (s.fn.plain == nullptr) return false;
-    if (s.sig != SS_ANY && s.sig >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, s.sig, 0); return false; }
-    if (slotCount >= SS_MAX_SLOTS) { diag(SS_DIAG_POOL_FULL, s.sig, 0); return false; }
+SlotHandle SignalSlot::addSlot(Slot& s, uint8_t prio) {
+    if (s.fn.plain == nullptr) return SS_NO_SLOT;
+    if (s.sig != SS_ANY && s.sig >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, s.sig, 0); return SS_NO_SLOT; }
+    if (slotCount >= SS_MAX_SLOTS) { diag(SS_DIAG_POOL_FULL, s.sig, 0); return SS_NO_SLOT; }
+
+    // Pick the next handle number that no live slot uses. There are at most 250
+    // slots and 255 numbers, so this always ends.
+    for (;;) {
+        if (++lastUid == SS_NO_SLOT) lastUid = 1;
+        bool used = false;
+        for (uint8_t j = 0; j < slotCount; j++) {
+            if (slots[j].uid == lastUid && slots[j].sig != SS_NONE) { used = true; break; }
+        }
+        if (!used) break;
+    }
+    s.uid = lastUid;
 
     Slot ns = s;
 #if SS_ENABLE_PRIORITIES
@@ -105,7 +117,7 @@ bool SignalSlot::addSlot(const Slot& s, uint8_t prio) {
         slots[slotCount++] = ns;
         slotsDirty = true;
         if (slotCount > slotPeak) slotPeak = slotCount;
-        return true;
+        return ns.uid;
     }
 
     uint8_t pos = slotCount;
@@ -118,7 +130,7 @@ bool SignalSlot::addSlot(const Slot& s, uint8_t prio) {
     slots[pos] = ns;
     slotCount++;
     if (slotCount > slotPeak) slotPeak = slotCount;
-    return true;
+    return ns.uid;
 }
 
 void SignalSlot::normalizeSlots() {
@@ -142,29 +154,39 @@ void SignalSlot::normalizeSlots() {
     slotsDirty = false;
 }
 
-bool SignalSlot::connect(SignalId id, void (*fn)(), uint8_t prio) {
+SlotHandle SignalSlot::connect(SignalId id, void (*fn)(), uint8_t prio) {
     Slot s; memset((void*)&s, 0, sizeof(s));
     s.fn.plain = fn; s.kind = K_PLAIN; s.sig = id;
     return addSlot(s, prio);
 }
-bool SignalSlot::connect(SignalId id, void (*fn)(Arg), uint8_t prio) {
+SlotHandle SignalSlot::connect(SignalId id, void (*fn)(Arg), uint8_t prio) {
     Slot s; memset((void*)&s, 0, sizeof(s));
     s.fn.withArg = fn; s.kind = K_ARG; s.sig = id;
     return addSlot(s, prio);
 }
-bool SignalSlot::connectCtx(SignalId id, void (*fn)(void*, Arg), void* ctx, uint8_t prio) {
+SlotHandle SignalSlot::connectCtx(SignalId id, void (*fn)(void*, Arg), void* ctx, uint8_t prio) {
     Slot s; memset((void*)&s, 0, sizeof(s));
     s.fn.withCtx = fn; s.ctx = ctx; s.kind = K_CTX; s.sig = id;
     return addSlot(s, prio);
 }
-bool SignalSlot::connectString(SignalId id, void (*fn)(const char*), uint8_t prio) {
+SlotHandle SignalSlot::connectString(SignalId id, void (*fn)(const char*), uint8_t prio) {
     Slot s; memset((void*)&s, 0, sizeof(s));
     s.fn.withStr = fn; s.kind = K_STR; s.sig = id;
     return addSlot(s, prio);
 }
-bool SignalSlot::connectAll(void (*fn)(void*, SignalId, Arg), void* ctx, uint8_t prio) {
+SlotHandle SignalSlot::connectAll(void (*fn)(void*, SignalId, Arg), void* ctx, uint8_t prio) {
     Slot s; memset((void*)&s, 0, sizeof(s));
     s.fn.full = fn; s.ctx = ctx; s.kind = K_FULL; s.sig = SS_ANY;
+    return addSlot(s, prio);
+}
+SlotHandle SignalSlot::connectOnce(SignalId id, void (*fn)(), uint8_t prio) {
+    Slot s; memset((void*)&s, 0, sizeof(s));
+    s.fn.plain = fn; s.kind = K_PLAIN | K_ONCE; s.sig = id;
+    return addSlot(s, prio);
+}
+SlotHandle SignalSlot::connectOnce(SignalId id, void (*fn)(Arg), uint8_t prio) {
+    Slot s; memset((void*)&s, 0, sizeof(s));
+    s.fn.withArg = fn; s.kind = K_ARG | K_ONCE; s.sig = id;
     return addSlot(s, prio);
 }
 
@@ -180,7 +202,7 @@ bool SignalSlot::disconnect(SignalId id) {
 bool SignalSlot::disconnect(SignalId id, void (*fn)()) {
     if (id == SS_NONE) return false;
     for (uint8_t i = 0; i < slotCount; i++) {
-        if (slots[i].sig == id && slots[i].kind == K_PLAIN && slots[i].fn.plain == fn) {
+        if (slots[i].sig == id && (slots[i].kind & K_TYPE) == K_PLAIN && slots[i].fn.plain == fn) {
             slots[i].sig = SS_NONE; slotsDirty = true;
             if (!dispatchLevel) normalizeSlots();
             return true;
@@ -191,7 +213,7 @@ bool SignalSlot::disconnect(SignalId id, void (*fn)()) {
 bool SignalSlot::disconnect(SignalId id, void (*fn)(Arg)) {
     if (id == SS_NONE) return false;
     for (uint8_t i = 0; i < slotCount; i++) {
-        if (slots[i].sig == id && slots[i].kind == K_ARG && slots[i].fn.withArg == fn) {
+        if (slots[i].sig == id && (slots[i].kind & K_TYPE) == K_ARG && slots[i].fn.withArg == fn) {
             slots[i].sig = SS_NONE; slotsDirty = true;
             if (!dispatchLevel) normalizeSlots();
             return true;
@@ -202,13 +224,35 @@ bool SignalSlot::disconnect(SignalId id, void (*fn)(Arg)) {
 bool SignalSlot::disconnectCtx(SignalId id, void (*fn)(void*, Arg), void* ctx) {
     if (id == SS_NONE) return false;
     for (uint8_t i = 0; i < slotCount; i++) {
-        if (slots[i].sig == id && slots[i].kind == K_CTX && slots[i].fn.withCtx == fn && slots[i].ctx == ctx) {
+        if (slots[i].sig == id && (slots[i].kind & K_TYPE) == K_CTX && slots[i].fn.withCtx == fn && slots[i].ctx == ctx) {
             slots[i].sig = SS_NONE; slotsDirty = true;
             if (!dispatchLevel) normalizeSlots();
             return true;
         }
     }
     return false;
+}
+
+bool SignalSlot::disconnectSlot(SlotHandle h) {
+    if (h == SS_NO_SLOT) return false;
+    for (uint8_t i = 0; i < slotCount; i++) {
+        if (slots[i].uid == h && slots[i].sig != SS_NONE) {
+            slots[i].sig = SS_NONE; slotsDirty = true;
+            if (!dispatchLevel) normalizeSlots();
+            return true;
+        }
+    }
+    return false;
+}
+
+void SignalSlot::mute(SignalId id) {
+    if (id < SS_MAX_SIGNALS) muteBits[id >> 3] = (uint8_t)(muteBits[id >> 3] | (1u << (id & 7)));
+}
+void SignalSlot::unmute(SignalId id) {
+    if (id < SS_MAX_SIGNALS) muteBits[id >> 3] = (uint8_t)(muteBits[id >> 3] & ~(1u << (id & 7)));
+}
+bool SignalSlot::isMuted(SignalId id) const {
+    return id < SS_MAX_SIGNALS && (muteBits[id >> 3] & (1u << (id & 7))) != 0;
 }
 
 // ---------------------------------------------------------------
@@ -358,6 +402,7 @@ uint32_t SignalSlot::msUntilNext() const {
 void SignalSlot::process(SignalId id, Arg arg, uint8_t depth, bool fromDebounce) {
     if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return; }
     if (depth > SS_MAX_CHAIN_DEPTH) { diag(SS_DIAG_CHAIN_DEPTH, id, depth); return; }   // cycle guard
+    if (isMuted(id)) { SS_BUMP_BLOCKED(id); return; }
     uint32_t now = SS_MILLIS();
 
 #if SS_ENABLE_HOOKS
@@ -421,7 +466,10 @@ void SignalSlot::fire(SignalId id, Arg arg, uint8_t depth, uint32_t now) {
 #if SS_ENABLE_SLOW_WATCH
         uint32_t slotStart = slowThreshold ? (uint32_t)SS_MILLIS() : 0;
 #endif
-        switch (s.kind) {
+        // connectOnce: remove it before the call, so an emitNow() of the same
+        // signal from inside the slot cannot run it a second time.
+        if (s.kind & K_ONCE) { slots[i].sig = SS_NONE; slotsDirty = true; }
+        switch (s.kind & K_TYPE) {
             case K_PLAIN: s.fn.plain(); break;
             case K_ARG:   s.fn.withArg(arg); break;
             case K_CTX:   s.fn.withCtx(s.ctx, arg); break;
@@ -852,7 +900,8 @@ void SignalSlot::printSystemState(Print& out) {
         for (uint8_t i = 0; i < slotCount; i++) if (slots[i].sig == id) c++;
         if (!c) continue;
         out.print(F("  ")); printName(out, id);
-        out.print(F(": ")); out.print((int)c); out.println(F(" slot(s)"));
+        out.print(F(": ")); out.print((int)c); out.print(F(" slot(s)"));
+        out.println(isMuted(id) ? F("  muted") : F(""));
     }
 #if SS_ENABLE_SCHEDULING
     out.print(F("scheduled: ")); out.print((int)activeScheduled()); out.print('/'); out.print((int)SS_MAX_SCHEDULED);

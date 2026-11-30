@@ -255,6 +255,15 @@ bool SignalSlot::isMuted(SignalId id) const {
     return id < SS_MAX_SIGNALS && (muteBits[id >> 3] & (1u << (id & 7))) != 0;
 }
 
+void SignalSlot::setLatestOnly(SignalId id, bool on) {
+    if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return; }
+    if (on) latestBits[id >> 3] = (uint8_t)(latestBits[id >> 3] | (1u << (id & 7)));
+    else    latestBits[id >> 3] = (uint8_t)(latestBits[id >> 3] & ~(1u << (id & 7)));
+}
+bool SignalSlot::isLatestOnly(SignalId id) const {
+    return id < SS_MAX_SIGNALS && (latestBits[id >> 3] & (1u << (id & 7))) != 0;
+}
+
 // ---------------------------------------------------------------
 // Event queue (ring buffer, protected by a short critical section)
 // ---------------------------------------------------------------
@@ -262,7 +271,16 @@ bool SS_ISR_ATTR SignalSlot::enqueue(SignalId id, const Arg& arg, uint8_t depth)
     SS_CRIT_VAR;
     bool ok = false;
     SS_ENTER();
-    if (qCount < SS_QUEUE_SIZE) {
+    if (id < SS_MAX_SIGNALS && (latestBits[id >> 3] & (1u << (id & 7)))) {   // keep only the latest
+        uint8_t idx = qHead;
+        for (uint8_t n = 0; n < qCount; n++) {
+            if (queue[idx].id == id) { queue[idx].arg = arg; ok = true; break; }
+            if (++idx >= SS_QUEUE_SIZE) idx = 0;
+        }
+    }
+    if (ok) {
+        // replaced the waiting event's payload: nothing else to do
+    } else if (qCount < SS_QUEUE_SIZE) {
         queue[qTail].arg = arg;
         queue[qTail].id = id;
         queue[qTail].depth = depth;

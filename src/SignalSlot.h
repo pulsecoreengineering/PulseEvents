@@ -130,6 +130,14 @@ public:
     void unmute(SignalId id);
     bool isMuted(SignalId id) const;
 
+    // Keep only the latest: at most one event of this signal waits in the queue.
+    // A new one (also from an ISR) replaces the payload of the waiting one, which
+    // keeps its place, instead of taking another queue entry. For readings where
+    // only the newest value matters (a sensor, an encoder position), so a fast
+    // source cannot fill the queue. Costs a short scan of the queue per emit.
+    void setLatestOnly(SignalId id, bool on = true);
+    bool isLatestOnly(SignalId id) const;
+
     // -----------------------------------------------------------
     // Emitting
     // -----------------------------------------------------------
@@ -335,6 +343,7 @@ private:
     bool     resetPending;                // reset() was called from inside a slot
     uint8_t  lastUid;                     // last slot handle handed out
     uint8_t  muteBits[(SS_MAX_SIGNALS + 7) / 8];
+    uint8_t  latestBits[(SS_MAX_SIGNALS + 7) / 8];
 
     Event    queue[SS_QUEUE_SIZE];
     uint8_t  qHead, qTail, qCount;

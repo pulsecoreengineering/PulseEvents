@@ -818,6 +818,38 @@ static void test_handles_once_mute() {
     CHECK(!m.isMuted(SS_MAX_SIGNALS));
 }
 
+static void test_latest_only() {
+    printf("keep only the latest event of a signal\n");
+    resetGlobals(); SignalSlot ss; wildSeen.clear();
+    ss.connect(SIG_A, slotAArg); ss.connect(SIG_B, slotB);
+    ss.setLatestOnly(SIG_A);
+    CHECK(ss.isLatestOnly(SIG_A) && !ss.isLatestOnly(SIG_B));
+    for (int i = 1; i <= 20; i++) CHECK(ss.emitFromISR(SIG_A, Arg::Int(i)));   // far more than fit
+    ss.emit(SIG_B);
+    CHECK(ss.queuedEvents() == 2 && ss.droppedEvents() == 0);
+    ss.update();
+    CHECK(cntA == 1 && lastArg == 20 && cntB == 1);  // one event, newest value
+
+    // the waiting event keeps its place in the queue
+    resetGlobals(); SignalSlot o; wildSeen.clear();
+    o.connectAll(wildSlot);
+    o.connect(SIG_A, slotAArg);
+    o.setLatestOnly(SIG_A);
+    o.emit(SIG_B); o.emit(SIG_A, Arg::Int(1)); o.emit(SIG_C); o.emit(SIG_A, Arg::Int(2));
+    o.update();
+    CHECK(wildSeen.size() == 3 && wildSeen[0] == SIG_B && wildSeen[1] == SIG_A && wildSeen[2] == SIG_C);
+    CHECK(cntA == 1 && lastArg == 2);
+
+    // once it has been handled, the next event queues normally
+    o.emit(SIG_A, Arg::Int(3)); o.update();
+    CHECK(cntA == 2 && lastArg == 3);
+
+    // switched off, every event queues again
+    o.setLatestOnly(SIG_A, false);
+    o.emit(SIG_A, Arg::Int(4)); o.emit(SIG_A, Arg::Int(5)); o.update();
+    CHECK(cntA == 4 && lastArg == 5);
+}
+
 static void test_peaks() {
     printf("usage peaks\n");
     resetGlobals(); SignalSlot ss;
@@ -870,6 +902,7 @@ int main() {
     test_slow_slot_watch();
     test_perf_and_info();
     test_handles_once_mute();
+    test_latest_only();
     test_watchdogs();
     test_ms_until_next();
     test_peaks();

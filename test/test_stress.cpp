@@ -33,7 +33,7 @@ void slotAll(void*, SignalId, Arg)   { fires++; }
 __attribute__((unused)) bool coin()  { return rnd(2) == 0; }
 
 void act(bool inSlot) {
-    switch (rnd(18)) {
+    switch (rnd(19)) {
         case 0:  S->emit(anyId(), Arg::Int((int32_t)rnd(1000))); break;
         case 1:  S->emitNow(anyId()); break;
         case 2:  S->emitFromISR(anyId(), Arg::Uint(rnd(1000))); break;
@@ -84,6 +84,7 @@ void act(bool inSlot) {
                      default: S->unmute(anyId()); break;
                  }
                  break;
+        case 18: S->setLatestOnly(anyId(), rnd(2) == 0); break;
 #if SS_ENABLE_WATCHDOGS
         case 16: switch (rnd(3)) {
                      case 0:  S->addWatchdog(anyId(), anyId(), 1 + rnd(300), anyId()); break;

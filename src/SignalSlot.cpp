@@ -8,6 +8,14 @@
 // ---------------------------------------------------------------
 // Portable critical section (used ONLY around the event queue)
 // ---------------------------------------------------------------
+// The Raspberry Pi Pico core ships the pico-sdk; its hardware spinlocks can keep
+// the second core out of the queue, which masking interrupts alone cannot.
+#if defined(ARDUINO_ARCH_RP2040) && defined(__has_include)
+  #if __has_include(<hardware/sync.h>)
+    #define SS_RP2040_SPINLOCK 1
+  #endif
+#endif
+
 #if defined(__AVR__)                    // classic AVR and megaAVR (Nano Every) alike
   #include <avr/io.h>
   #include <avr/interrupt.h>
@@ -21,9 +29,20 @@
   #define SS_CRIT_VAR   uint8_t ssDummy_ = 0; (void)ssDummy_
   #define SS_ENTER()    portENTER_CRITICAL_SAFE(&ssMux_)
   #define SS_EXIT()     portEXIT_CRITICAL_SAFE(&ssMux_)
+#elif defined(SS_RP2040_SPINLOCK)
+  // RP2040 / RP2350: either core may emit. Taking the hardware spinlock keeps the
+  // other core out and masks interrupts on this one; the saved state goes back on
+  // release, so this is also correct inside an ISR. A striped lock may be shared
+  // with the SDK, which is safe: it is held only for a few instructions here and
+  // never taken twice by the same code.
+  #include <hardware/sync.h>
+  #define SS_SPINLOCK   spin_lock_instance(PICO_SPINLOCK_ID_STRIPED_FIRST)
+  #define SS_CRIT_VAR   uint32_t ssIrq_
+  #define SS_ENTER()    do { ssIrq_ = spin_lock_blocking(SS_SPINLOCK); } while (0)
+  #define SS_EXIT()     spin_unlock(SS_SPINLOCK, ssIrq_)
 #elif defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_7M__) || defined(__ARM_ARCH_7EM__) || \
       defined(__ARM_ARCH_8M_MAIN__) || defined(__ARM_ARCH_8M_BASE__)
-  // Cortex-M (RP2040, SAMD, STM32, nRF...): save/restore PRIMASK, so this is also
+  // Other Cortex-M (SAMD, STM32, nRF...): save/restore PRIMASK, so this is also
   // correct when called from inside an ISR (plain interrupts() would re-enable them)
   #define SS_CRIT_VAR   uint32_t ssPrimask_
   #define SS_ENTER()    do { __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(ssPrimask_) :: "memory"); } while (0)

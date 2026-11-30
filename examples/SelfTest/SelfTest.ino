@@ -11,6 +11,9 @@
  * interrupts arrive at random moments while the main loop is busy using the
  * library. That is the case that shows whether events can be lost or mixed up.
  * Without the wire, that test is skipped.
+ *
+ * On boards with two cores (ESP32, Raspberry Pi Pico) a last test needs no
+ * wire: the other core sends 20000 events while the main loop uses the bus.
  */
 #include <SignalSlot.h>
 
@@ -30,7 +33,7 @@ const uint8_t PWM_PIN = 15, IRQ_PIN = 14;    // GP15 -> GP14
 const uint8_t PWM_PIN = 9, IRQ_PIN = 2;      // Uno, Nano, Mega, Nano Every
 #endif
 
-enum Sig : SignalId { SIG_TICK, SIG_ORDER, SIG_DEBOUNCED, SIG_EDGE, SIG_MAIN, SIG_COUNT };
+enum Sig : SignalId { SIG_TICK, SIG_ORDER, SIG_DEBOUNCED, SIG_EDGE, SIG_MAIN, SIG_OTHER_CORE, SIG_COUNT };
 static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "raise SS_MAX_SIGNALS (see SignalSlotConfig.h)");
 
 SignalSlot ss;
@@ -199,6 +202,72 @@ void testInterrupts() {
     report(dropped == expectedDrops, F("drop counter matches refused events"), (long)dropped);
 }
 
+// ---------- 6. the other core (ESP32, Raspberry Pi Pico) ----------
+#if defined(ESP32) || (defined(ARDUINO_ARCH_RP2040) && !defined(ARDUINO_ARCH_MBED))
+#define SELFTEST_OTHER_CORE 1
+const uint32_t OTHER_CORE_EVENTS = 20000;     // few enough that the 16-bit drop counter cannot fill
+volatile bool otherGo = false, otherDone = false;
+volatile uint32_t otherSent, otherAccepted;
+uint32_t otherDelivered, otherLast;
+uint16_t otherOutOfOrder;
+
+void onOtherCore(Arg a) { if (a.u <= otherLast) otherOutOfOrder++; otherLast = a.u; otherDelivered++; }
+
+// Runs on the other core and emits as fast as it can.
+void otherCoreEmits() {
+    for (uint32_t n = 1; n <= OTHER_CORE_EVENTS; n++) {
+        otherSent = n;
+        if (ss.emitFromISR(SIG_OTHER_CORE, Arg::Uint(n))) otherAccepted = otherAccepted + 1;
+#if defined(ESP32)
+        if ((n & 255) == 0) vTaskDelay(1);    // let that core's idle task run, or its watchdog fires
+#endif
+    }
+    otherDone = true;
+}
+
+#if defined(ESP32)
+void otherCoreTask(void*) { otherCoreEmits(); vTaskDelete(nullptr); }
+#else
+void setup1() {}                              // the Pico core runs setup1()/loop1() on core 1
+void loop1() { if (otherGo && !otherDone) otherCoreEmits(); }
+#endif
+#endif
+
+void testOtherCore() {
+#if defined(SELFTEST_OTHER_CORE)
+    ss.connect(SIG_OTHER_CORE, onOtherCore);
+    ss.disconnect(SIG_MAIN);                      // the interrupt test may have connected it already
+    ss.connect(SIG_MAIN, onMain);
+    otherDelivered = otherLast = 0; otherOutOfOrder = 0;
+    mainDelivered = mainLast = 0; mainOutOfOrder = 0;
+    otherSent = otherAccepted = 0;
+    uint16_t droppedBefore = ss.droppedEvents();
+    uint32_t mainSent = 0, mainAccepted = 0;
+#if defined(ESP32)
+    xTaskCreatePinnedToCore(otherCoreTask, "ss-other", 4096, nullptr, 1, nullptr, 0);  // loop() runs on core 1
+#else
+    otherGo = true;
+#endif
+    uint32_t start = millis();
+    while (!otherDone && millis() - start < 10000) {
+        if (mainSent < OTHER_CORE_EVENTS && ss.emit(SIG_MAIN, Arg::Uint(mainSent + 1))) mainAccepted++;
+        if (mainSent < OTHER_CORE_EVENTS) mainSent++;
+        ss.update();
+        yield();
+    }
+    while (ss.queuedEvents()) ss.update();
+    uint32_t sent = otherSent, accepted = otherAccepted;
+    uint32_t dropped = (uint16_t)(ss.droppedEvents() - droppedBefore);
+
+    info(F("events sent from the other core"), (long)sent);
+    report(otherDone && sent == OTHER_CORE_EVENTS, F("the other core finished"), (long)sent);
+    report(otherDelivered == accepted, F("every accepted other-core event delivered once"), (long)otherDelivered);
+    report(mainDelivered == mainAccepted, F("every accepted main-loop event delivered once"), (long)mainDelivered);
+    report(otherOutOfOrder == 0 && mainOutOfOrder == 0, F("no event out of order"), otherOutOfOrder + mainOutOfOrder);
+    report(dropped == (sent - accepted) + (mainSent - mainAccepted), F("drop counter matches refused events"), (long)dropped);
+#endif
+}
+
 // ---------- info only ----------
 void printInfo() {
     info(F("sizeof(SignalSlot) bytes"), (long)sizeof(SignalSlot));
@@ -223,6 +292,7 @@ void setup() {
     testOverflow();
     testDebounce();
     testInterrupts();
+    testOtherCore();
     printInfo();
 
     Serial.print(failed ? F("RESULT: FAIL (") : F("RESULT: PASS ("));

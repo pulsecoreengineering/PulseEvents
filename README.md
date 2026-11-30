@@ -460,7 +460,9 @@ and debounce. For the interrupt test, connect one jumper wire between these two 
 The first pin then makes a fast on/off signal (PWM) by itself, so interrupts arrive at random
 moments while the main loop is busy with SignalSlot. The test checks that no event is lost, doubled
 or delivered out of order. If you use other pins, change `PWM_PIN` and `IRQ_PIN` at the top of the
-sketch. If a check fails, please report the output together with the name of your board.
+sketch. On boards with two cores (ESP32, Raspberry Pi Pico) a last test needs no wire: the other
+core sends 20,000 events while the main loop uses SignalSlot, and the same checks apply. If a
+check fails, please report the output together with the name of your board.
 
 Board makers print pin names differently: GPIO 18 can appear as 18, D18, IO18, P18 or G18.
 
@@ -617,9 +619,9 @@ detects this and stops the build with a link error naming `SignalSlot_settings_d
 - A slot cannot be stopped from outside. A slot that waits holds up every other event.
 - All signals share one set of slots: `SS_MAX_SLOTS` in total, not per signal.
 - The number of signals is fixed when you compile (`SS_MAX_SIGNALS`, at most 250).
-- Only `emitFromISR()` is safe inside an interrupt. On ESP32 it is also safe from other tasks and
-  the other core. On RP2040 it is not safe from the second core, so use SignalSlot from one core.
-  Everything else must be called from one place, normally `setup()`, `loop()` and your slots.
+- Only `emitFromISR()` is safe inside an interrupt. On ESP32 and on the Raspberry Pi Pico
+  (RP2040, RP2350) it is also safe from the other core, and on ESP32 from other tasks. Everything
+  else must be called from one place, normally `setup()`, `loop()` and your slots.
 - Recording keeps up to 24 events on SMALL and 64 on LARGE.
 - Buttons and watched pins are read in `update()`, so a `loop()` that blocks for long misses short
   presses. `addButton()` expects a button wired to GND.

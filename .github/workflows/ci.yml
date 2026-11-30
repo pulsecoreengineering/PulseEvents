@@ -52,7 +52,7 @@ jobs:
           bash test/avr/measure.sh atmega328p  "Uno, core only" \
             -DSS_ENABLE_PRIORITIES=0 -DSS_ENABLE_CONSTRAINTS=0 -DSS_ENABLE_DEBOUNCING=0 \
             -DSS_ENABLE_DEPENDENCIES=0 -DSS_ENABLE_SCHEDULING=0 -DSS_ENABLE_WATCHDOGS=0 -DSS_ENABLE_INPUTS=0 \
-            -DSS_ENABLE_TRACE=0
+            -DSS_ENABLE_TRACE=0 -DSS_ENABLE_LAST_FIRED=0
           bash test/avr/measure.sh atmega328p  "Uno, everything on" \
             -DSS_ENABLE_CHAINS=1 -DSS_ENABLE_RECORDING=1 -DSS_ENABLE_PERFORMANCE=1 \
             -DSS_ENABLE_SLOW_WATCH=1 -DSS_ENABLE_HOOKS=1

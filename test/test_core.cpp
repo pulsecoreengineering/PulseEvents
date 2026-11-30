@@ -606,6 +606,105 @@ static void test_perf_and_info() {
     CHECK(SignalSlot::getFreeRAM() == 0);            // host: "unknown"
 }
 
+#if SS_ENABLE_WATCHDOGS
+static int faults; static uint32_t faultArg, faultAt;
+static void onFault(Arg a) { faults++; faultArg = a.u; faultAt = g_millis; }
+#endif
+
+static void test_watchdogs() {
+    printf("watchdog: B must follow A in time, heartbeat, fault once\n");
+#if SS_ENABLE_WATCHDOGS
+    // A starts the wait, B in time stops it
+    resetGlobals(); faults = 0; SignalSlot ss; ss.setDiagnosticsCallback(onDiag);
+    ss.connect(SIG_C, onFault);
+    CHECK(ss.addWatchdog(SIG_A, SIG_B, 100, SIG_C));
+    CHECK(!ss.isWatchdogArmed(SIG_B));
+    ss.emit(SIG_A); ss.update();
+    CHECK(ss.isWatchdogArmed(SIG_B));
+    advance(ss, 50);
+    ss.emit(SIG_B); ss.update();
+    CHECK(!ss.isWatchdogArmed(SIG_B));
+    advance(ss, 200);
+    CHECK(faults == 0);
+
+    // A without B: one fault, 100 ms after A, carrying B's id
+    ss.emit(SIG_A); ss.update();
+    uint32_t armedAt = g_millis;
+    advance(ss, 99); CHECK(faults == 0);
+    advance(ss, 1);  CHECK(faults == 1);
+    CHECK(faultArg == SIG_B && faultAt - armedAt == 100);
+    CHECK(sawDiag(SS_DIAG_WATCHDOG));
+    advance(ss, 500); CHECK(faults == 1);           // fires once, then waits for the next A
+    ss.emit(SIG_B); ss.update();                     // a late B does nothing
+    CHECK(faults == 1 && !ss.isWatchdogArmed(SIG_B));
+
+    // heartbeat: trigger == expected
+    resetGlobals(); faults = 0; SignalSlot hb;
+    hb.connect(SIG_C, onFault);
+    hb.addWatchdog(SIG_A, SIG_A, 100, SIG_C);
+    for (int i = 0; i < 10; i++) { hb.emit(SIG_A); hb.update(); advance(hb, 60); }
+    CHECK(faults == 0);                              // beats every 60 ms keep it quiet
+    uint32_t lastBeat = g_millis - 60;
+    advance(hb, 60);
+    CHECK(faults == 1 && faultAt - lastBeat == 100); // the missing beat is reported once
+    advance(hb, 500); CHECK(faults == 1);
+
+    // manual arm/disarm, e.g. expect a first heartbeat after boot
+    resetGlobals(); faults = 0; SignalSlot m;
+    m.connect(SIG_C, onFault);
+    m.addWatchdog(SIG_A, SIG_B, 100, SIG_C);
+    m.armWatchdog(SIG_B);
+    CHECK(m.isWatchdogArmed(SIG_B));
+    m.disarmWatchdog(SIG_B);
+    advance(m, 300); CHECK(faults == 0);
+    m.armWatchdog(SIG_B);
+    advance(m, 100); CHECK(faults == 1);
+
+#if SS_ENABLE_CONSTRAINTS
+    // a trigger blocked by a rule does not start the wait
+    resetGlobals(); faults = 0; SignalSlot b;
+    b.connect(SIG_C, onFault);
+    b.addWatchdog(SIG_A, SIG_B, 100, SIG_C);
+    b.setCondition(SIG_A, condFn); g_condOK = false;
+    b.emit(SIG_A); b.update();
+    advance(b, 300);
+    CHECK(faults == 0 && !b.isWatchdogArmed(SIG_B));
+#endif
+
+    // queue full at the deadline: the fault waits for room instead of being lost
+    resetGlobals(); faults = 0; SignalSlot q;
+    q.connect(SIG_C, onFault);
+    q.addWatchdog(SIG_A, SIG_B, 10, SIG_C);
+    q.emit(SIG_A); q.update();
+    g_millis += 10;
+    for (int i = 0; i < SS_QUEUE_SIZE; i++) q.emitFromISR(SIG_D);
+    q.update();                                      // deadline passed, queue was full
+    CHECK(faults == 0 && q.isWatchdogArmed(SIG_B));
+    while (q.queuedEvents()) q.update();             // the fault queues behind the others
+    q.update();
+    CHECK(faults == 1 && !q.isWatchdogArmed(SIG_B));
+
+    // deadline across the 49-day millis() wrap
+    resetGlobals(); faults = 0; SignalSlot w;
+    w.connect(SIG_C, onFault);
+    w.addWatchdog(SIG_A, SIG_B, 100, SIG_C);
+    g_millis = 0xFFFFFFC0u;
+    w.emit(SIG_A); w.update();
+    advance(w, 99); CHECK(faults == 0);
+    advance(w, 1);  CHECK(faults == 1);
+
+    // bad arguments and a full table
+    resetGlobals(); SignalSlot f; f.setDiagnosticsCallback(onDiag);
+    CHECK(!f.addWatchdog(SIG_A, SIG_B, 0, SIG_C));
+    CHECK(!f.addWatchdog(SS_MAX_SIGNALS, SIG_B, 10, SIG_C));
+    for (int i = 0; i < SS_MAX_WATCHDOGS; i++) CHECK(f.addWatchdog(SIG_A, SIG_B, 10, SIG_C));
+    CHECK(!f.addWatchdog(SIG_A, SIG_B, 10, SIG_C));
+    CHECK(sawDiag(SS_DIAG_POOL_FULL));
+#else
+    SKIPPED("watchdogs");
+#endif
+}
+
 static void test_peaks() {
     printf("usage peaks\n");
     resetGlobals(); SignalSlot ss;
@@ -657,6 +756,7 @@ int main() {
     test_hooks();
     test_slow_slot_watch();
     test_perf_and_info();
+    test_watchdogs();
     test_peaks();
     run_stress_tests();
     printf("\n%d checks, %d failed\n", g_checks, g_fail);

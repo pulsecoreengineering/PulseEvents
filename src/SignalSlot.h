@@ -67,7 +67,8 @@ enum SSDiag {
     SS_DIAG_SLOW_SLOT    = 3,   // slot ran longer than threshold      (detail = ms, clamped to 255)
     SS_DIAG_BAD_SIGNAL   = 4,   // id >= SS_MAX_SIGNALS
     SS_DIAG_POOL_FULL    = 5,   // slot / dependency / chain / debounce pool is full
-    SS_DIAG_SCHED_FULL   = 6    // scheduler table full
+    SS_DIAG_SCHED_FULL   = 6,   // scheduler table full
+    SS_DIAG_WATCHDOG     = 7    // a watchdog ran out; id = the signal it waited for
 };
 
 typedef void (*SSDiagFn)(uint8_t code, SignalId id, uint8_t detail);
@@ -180,6 +181,19 @@ public:
     bool    isPlaying() const { return playing; }
 #endif
 
+#if SS_ENABLE_WATCHDOGS
+    // Watchdog: after `trigger` fires, `expected` must fire within timeoutMs, or
+    // `fault` is emitted once, carrying the expected signal's id (Arg::Uint) so one
+    // fault slot can serve several watchdogs. With trigger == expected it is a
+    // heartbeat: once it has fired, the signal must keep firing at least every
+    // timeoutMs. Only events that fire count: one blocked by a rule neither
+    // starts nor stops a watchdog. timeoutMs is 1 ms .. about 24 days.
+    bool addWatchdog(SignalId trigger, SignalId expected, uint32_t timeoutMs, SignalId fault);
+    void armWatchdog(SignalId expected);       // start waiting now, without the trigger
+    void disarmWatchdog(SignalId expected);    // stop waiting (e.g. the machine was stopped)
+    bool isWatchdogArmed(SignalId expected) const;
+#endif
+
 #if SS_ENABLE_PERFORMANCE
     void enablePerformanceMonitoring(bool enable) { perfEnabled = enable; }
     bool getStats(SignalId id, uint16_t& fireCount, uint32_t& avgMicros) const;
@@ -277,6 +291,9 @@ private:
 #if SS_ENABLE_RECORDING
     struct Rec { uint32_t t; Arg arg; SignalId sig; };
 #endif
+#if SS_ENABLE_WATCHDOGS
+    struct Watchdog { uint32_t deadline; uint32_t timeout; SignalId trigger; SignalId expected; SignalId fault; uint8_t armed; };
+#endif
 
     template <class T, void (T::*M)(Arg)>
     static void methodTrampoline(void* c, Arg a) { (static_cast<T*>(c)->*M)(a); }
@@ -324,6 +341,10 @@ private:
     uint32_t playStart;
     float    playSpeed;
 #endif
+#if SS_ENABLE_WATCHDOGS
+    Watchdog dogs[SS_MAX_WATCHDOGS];
+    uint8_t  dogCount;
+#endif
 #if SS_ENABLE_PERFORMANCE
     bool     perfEnabled;
 #endif
@@ -368,6 +389,10 @@ private:
 #if SS_ENABLE_RECORDING
     void recordEvent(SignalId id, const Arg& arg, uint32_t now);
     void servicePlayback(uint32_t now);
+#endif
+#if SS_ENABLE_WATCHDOGS
+    void serviceWatchdogs(uint32_t now);
+    void onFiredWatchdogs(SignalId id, uint32_t now);
 #endif
 };
 

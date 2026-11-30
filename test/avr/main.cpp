@@ -23,6 +23,9 @@ int main() {
 #if SS_ENABLE_CHAINS
     SignalId s[1] = {1}; ss.addChain(0, s, nullptr, 1);
 #endif
+#if SS_ENABLE_WATCHDOGS
+    ss.addWatchdog(0, 1, 100, 0); ss.armWatchdog(1);
+#endif
 #if SS_ENABLE_RECORDING
     ss.startRecording(); ss.stopRecording(); ss.startPlayback();
 #endif

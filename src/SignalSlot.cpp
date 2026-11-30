@@ -50,16 +50,16 @@
 // object's fields are garbage until cleared. It first calls check(), which
 // exists only for the settings this file was compiled with, so a sketch built
 // with other settings fails to link.
-template <int A, int B, int C, int D, int E, int F, int G, int H, int I, int J,
-          int K, int L, int M, int N, int O, int P, int Q, int R, int S>
-void SignalSlot_settings_differ_from_library<A, B, C, D, E, F, G, H, I, J,
-                                             K, L, M, N, O, P, Q, R, S>::check() {}
+template <int A, int B, int C, int D, int E, int F, int G, int H, int I, int J, int K,
+          int L, int M, int N, int O, int P, int Q, int R, int S, int T, int U>
+void SignalSlot_settings_differ_from_library<A, B, C, D, E, F, G, H, I, J, K,
+                                             L, M, N, O, P, Q, R, S, T, U>::check() {}
 template struct SignalSlot_settings_differ_from_library<
     SS_ENABLE_PRIORITIES, SS_ENABLE_CONSTRAINTS, SS_ENABLE_DEBOUNCING, SS_ENABLE_DEPENDENCIES,
     SS_ENABLE_SCHEDULING, SS_ENABLE_CHAINS, SS_ENABLE_RECORDING, SS_ENABLE_PERFORMANCE,
-    SS_ENABLE_SLOW_WATCH, SS_ENABLE_HOOKS,
+    SS_ENABLE_SLOW_WATCH, SS_ENABLE_HOOKS, SS_ENABLE_WATCHDOGS,
     SS_MAX_SIGNALS, SS_MAX_SLOTS, SS_QUEUE_SIZE, SS_MAX_SCHEDULED, SS_MAX_DEBOUNCE,
-    SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING>;
+    SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING, SS_MAX_WATCHDOGS>;
 
 bool SignalSlot::begin() { return true; }   // no hardware to initialise; kept for API familiarity
 
@@ -304,6 +304,9 @@ void SignalSlot::update() {
 #if SS_ENABLE_RECORDING
     servicePlayback(now);
 #endif
+#if SS_ENABLE_WATCHDOGS
+    serviceWatchdogs(now);
+#endif
     uint8_t budget = SS_MAX_EVENTS_PER_UPDATE;
     Event e;
     while (budget && dequeue(e)) {
@@ -414,6 +417,9 @@ void SignalSlot::fire(SignalId id, Arg arg, uint8_t depth, uint32_t now) {
 
 #if SS_ENABLE_DEPENDENCIES
     onFiredDependencies(id, now);
+#endif
+#if SS_ENABLE_WATCHDOGS
+    onFiredWatchdogs(id, now);
 #endif
 #if SS_ENABLE_RECORDING
     recordEvent(id, arg, now);
@@ -705,6 +711,65 @@ void SignalSlot::servicePlayback(uint32_t now) {
 #endif
 
 // ---------------------------------------------------------------
+// Watchdogs
+// ---------------------------------------------------------------
+#if SS_ENABLE_WATCHDOGS
+bool SignalSlot::addWatchdog(SignalId trigger, SignalId expected, uint32_t timeoutMs, SignalId fault) {
+    if (trigger >= SS_MAX_SIGNALS || expected >= SS_MAX_SIGNALS || fault >= SS_MAX_SIGNALS) {
+        diag(SS_DIAG_BAD_SIGNAL, trigger, 0);
+        return false;
+    }
+    if (timeoutMs == 0 || timeoutMs > 0x7FFFFFFFUL) return false;     // wrap-safe compare limit
+    if (dogCount >= SS_MAX_WATCHDOGS) { diag(SS_DIAG_POOL_FULL, trigger, 0); return false; }
+    Watchdog& w = dogs[dogCount++];
+    w.deadline = 0;
+    w.timeout  = timeoutMs;
+    w.trigger  = trigger;
+    w.expected = expected;
+    w.fault    = fault;
+    w.armed    = 0;
+    return true;
+}
+
+void SignalSlot::armWatchdog(SignalId expected) {
+    uint32_t now = SS_MILLIS();
+    for (uint8_t i = 0; i < dogCount; i++) {
+        if (dogs[i].expected == expected) { dogs[i].armed = 1; dogs[i].deadline = now + dogs[i].timeout; }
+    }
+}
+
+void SignalSlot::disarmWatchdog(SignalId expected) {
+    for (uint8_t i = 0; i < dogCount; i++) if (dogs[i].expected == expected) dogs[i].armed = 0;
+}
+
+bool SignalSlot::isWatchdogArmed(SignalId expected) const {
+    for (uint8_t i = 0; i < dogCount; i++) if (dogs[i].expected == expected && dogs[i].armed) return true;
+    return false;
+}
+
+// Called after `id` fired. Stop first, then start: with trigger == expected
+// (a heartbeat) every fire restarts the wait.
+void SignalSlot::onFiredWatchdogs(SignalId id, uint32_t now) {
+    for (uint8_t i = 0; i < dogCount; i++) {
+        Watchdog& w = dogs[i];
+        if (w.expected == id) w.armed = 0;                           // what it waited for happened
+        if (w.trigger == id) { w.armed = 1; w.deadline = now + w.timeout; }
+    }
+}
+
+void SignalSlot::serviceWatchdogs(uint32_t now) {
+    for (uint8_t i = 0; i < dogCount; i++) {
+        Watchdog& w = dogs[i];
+        if (!w.armed || (int32_t)(now - w.deadline) < 0) continue;  // rollover-safe compare
+        // Queue full: stay armed and try again next update, so a fault is never lost.
+        if (!enqueue(w.fault, Arg::Uint(w.expected), 0)) continue;
+        w.armed = 0;
+        diag(SS_DIAG_WATCHDOG, w.expected, 0);
+    }
+}
+#endif
+
+// ---------------------------------------------------------------
 // Performance stats
 // ---------------------------------------------------------------
 #if SS_ENABLE_PERFORMANCE
@@ -764,6 +829,11 @@ void SignalSlot::printSystemState(Print& out) {
 #endif
 #if SS_ENABLE_CHAINS
     out.print(F("chains: ")); out.println((int)chainCount);
+#endif
+#if SS_ENABLE_WATCHDOGS
+    { uint8_t armed = 0; for (uint8_t i = 0; i < dogCount; i++) if (dogs[i].armed) armed++;
+      out.print(F("watchdogs: ")); out.print((int)dogCount); out.print('/'); out.print((int)SS_MAX_WATCHDOGS);
+      out.print(F("  armed ")); out.println((int)armed); }
 #endif
 #if SS_ENABLE_RECORDING
     out.print(F("recording: ")); out.print(recording ? F("on") : F("off"));

@@ -32,7 +32,7 @@ void slotAll(void*, SignalId, Arg)   { fires++; }
 __attribute__((unused)) bool coin()  { return rnd(2) == 0; }
 
 void act(bool inSlot) {
-    switch (rnd(16)) {
+    switch (rnd(17)) {
         case 0:  S->emit(anyId(), Arg::Int((int32_t)rnd(1000))); break;
         case 1:  S->emitNow(anyId()); break;
         case 2:  S->emitFromISR(anyId(), Arg::Uint(rnd(1000))); break;
@@ -76,6 +76,14 @@ void act(bool inSlot) {
 #endif
         // reset() is rare from loop() so state can build up, common from inside a slot
         case 15: if (rnd(inSlot ? 6 : 60) == 0) S->reset(); else S->update(); break;
+#if SS_ENABLE_WATCHDOGS
+        case 16: switch (rnd(3)) {
+                     case 0:  S->addWatchdog(anyId(), anyId(), 1 + rnd(300), anyId()); break;
+                     case 1:  S->armWatchdog(anyId()); break;
+                     default: S->disarmWatchdog(anyId()); break;
+                 }
+                 break;
+#endif
         default: break;
     }
 }
@@ -108,6 +116,9 @@ void run_stress_tests() {
 #endif
 #if SS_ENABLE_RECORDING
             bus.stopPlayback();
+#endif
+#if SS_ENABLE_WATCHDOGS
+            for (int id = 0; id < SS_MAX_SIGNALS; id++) bus.disarmWatchdog((SignalId)id);
 #endif
             g_millis += 10;
             bus.update();

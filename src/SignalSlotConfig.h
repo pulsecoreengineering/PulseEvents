@@ -53,6 +53,7 @@
   #define SS_DEF_PERFORMANCE     0
   #define SS_DEF_SLOW_WATCH      0
   #define SS_DEF_HOOKS           0
+  #define SS_DEF_WATCHDOGS       1
 
   #define SS_DEF_MAX_SIGNALS        8
   #define SS_DEF_MAX_SLOTS          12
@@ -63,6 +64,7 @@
   #define SS_DEF_MAX_CHAINS         2
   #define SS_DEF_MAX_CHAIN_LEN      3
   #define SS_DEF_MAX_RECORDING      8
+  #define SS_DEF_MAX_WATCHDOGS      2
 #elif defined(SS_PRESET_SMALL)
   #define SS_DEF_PRIORITIES      1
   #define SS_DEF_CONSTRAINTS     1
@@ -74,6 +76,7 @@
   #define SS_DEF_PERFORMANCE     0
   #define SS_DEF_SLOW_WATCH      1
   #define SS_DEF_HOOKS           1
+  #define SS_DEF_WATCHDOGS       1
 
   #define SS_DEF_MAX_SIGNALS        16
   #define SS_DEF_MAX_SLOTS          32
@@ -84,6 +87,7 @@
   #define SS_DEF_MAX_CHAINS         6
   #define SS_DEF_MAX_CHAIN_LEN      4
   #define SS_DEF_MAX_RECORDING      24
+  #define SS_DEF_MAX_WATCHDOGS      4
 #else // SS_PRESET_LARGE
   #define SS_DEF_PRIORITIES      1
   #define SS_DEF_CONSTRAINTS     1
@@ -95,6 +99,7 @@
   #define SS_DEF_PERFORMANCE     1
   #define SS_DEF_SLOW_WATCH      1
   #define SS_DEF_HOOKS           1
+  #define SS_DEF_WATCHDOGS       1
 
   #define SS_DEF_MAX_SIGNALS        32
   #define SS_DEF_MAX_SLOTS          64
@@ -105,6 +110,7 @@
   #define SS_DEF_MAX_CHAINS         12
   #define SS_DEF_MAX_CHAIN_LEN      5
   #define SS_DEF_MAX_RECORDING      64
+  #define SS_DEF_MAX_WATCHDOGS      8
 #endif
 
 // ---------------------------------------------------------------
@@ -140,6 +146,9 @@
 #ifndef SS_ENABLE_HOOKS
   #define SS_ENABLE_HOOKS        SS_DEF_HOOKS         // before/after-fire hooks
 #endif
+#ifndef SS_ENABLE_WATCHDOGS
+  #define SS_ENABLE_WATCHDOGS    SS_DEF_WATCHDOGS     // "B must follow A within N ms"
+#endif
 
 #ifndef SS_MAX_SIGNALS
   #define SS_MAX_SIGNALS       SS_DEF_MAX_SIGNALS      // valid ids are 0..SS_MAX_SIGNALS-1
@@ -167,6 +176,9 @@
 #endif
 #ifndef SS_MAX_RECORDING
   #define SS_MAX_RECORDING     SS_DEF_MAX_RECORDING
+#endif
+#ifndef SS_MAX_WATCHDOGS
+  #define SS_MAX_WATCHDOGS     SS_DEF_MAX_WATCHDOGS
 #endif
 
 #ifndef SS_DEFAULT_PRIORITY
@@ -196,8 +208,8 @@
 #if SS_MAX_SIGNALS < 1 || SS_MAX_SIGNALS > 250
   #error "SS_MAX_SIGNALS must be 1..250 (ids 0xFE/0xFF are reserved)"
 #endif
-#if SS_MAX_SLOTS > 250 || SS_QUEUE_SIZE > 250 || SS_MAX_SCHEDULED > 250
-  #error "SS_MAX_SLOTS, SS_QUEUE_SIZE and SS_MAX_SCHEDULED must be <= 250"
+#if SS_MAX_SLOTS > 250 || SS_QUEUE_SIZE > 250 || SS_MAX_SCHEDULED > 250 || SS_MAX_WATCHDOGS > 250
+  #error "SS_MAX_SLOTS, SS_QUEUE_SIZE, SS_MAX_SCHEDULED and SS_MAX_WATCHDOGS must be <= 250"
 #endif
 #if SS_MAX_CHAIN_DEPTH > 254 || SS_MAX_NESTING > 254
   #error "SS_MAX_CHAIN_DEPTH and SS_MAX_NESTING must be <= 254"
@@ -221,17 +233,17 @@
 // (Template arguments, not a pasted macro name: the Arduino builder preprocesses
 // sketches with comments kept, which breaks token pasting.)
 template <int Priorities, int Constraints, int Debouncing, int Dependencies, int Scheduling,
-          int Chains, int Recording, int Performance, int SlowWatch, int Hooks,
+          int Chains, int Recording, int Performance, int SlowWatch, int Hooks, int Watchdogs,
           int MaxSignals, int MaxSlots, int QueueSize, int MaxScheduled, int MaxDebounce,
-          int MaxDependencies, int MaxChains, int MaxChainLen, int MaxRecording>
+          int MaxDependencies, int MaxChains, int MaxChainLen, int MaxRecording, int MaxWatchdogs>
 struct SignalSlot_settings_differ_from_library {
     static void check();
 };
 typedef SignalSlot_settings_differ_from_library<
     SS_ENABLE_PRIORITIES, SS_ENABLE_CONSTRAINTS, SS_ENABLE_DEBOUNCING, SS_ENABLE_DEPENDENCIES,
     SS_ENABLE_SCHEDULING, SS_ENABLE_CHAINS, SS_ENABLE_RECORDING, SS_ENABLE_PERFORMANCE,
-    SS_ENABLE_SLOW_WATCH, SS_ENABLE_HOOKS,
+    SS_ENABLE_SLOW_WATCH, SS_ENABLE_HOOKS, SS_ENABLE_WATCHDOGS,
     SS_MAX_SIGNALS, SS_MAX_SLOTS, SS_QUEUE_SIZE, SS_MAX_SCHEDULED, SS_MAX_DEBOUNCE,
-    SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING> SSSettingsCheck;
+    SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING, SS_MAX_WATCHDOGS> SSSettingsCheck;
 
 #endif // SIGNALSLOT_CONFIG_H

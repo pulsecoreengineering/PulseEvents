@@ -5,7 +5,7 @@
 cd "$(dirname "$0")" || exit 1
 OFF="-DSS_ENABLE_PRIORITIES=0 -DSS_ENABLE_CONSTRAINTS=0 -DSS_ENABLE_DEBOUNCING=0 -DSS_ENABLE_DEPENDENCIES=0
      -DSS_ENABLE_SCHEDULING=0 -DSS_ENABLE_CHAINS=0 -DSS_ENABLE_RECORDING=0 -DSS_ENABLE_PERFORMANCE=0
-     -DSS_ENABLE_SLOW_WATCH=0 -DSS_ENABLE_HOOKS=0"
+     -DSS_ENABLE_SLOW_WATCH=0 -DSS_ENABLE_HOOKS=0 -DSS_ENABLE_WATCHDOGS=0"
 configs=(
   ""                                                    # LARGE preset, everything on
   "-DSS_PRESET_TINY"
@@ -21,6 +21,7 @@ configs=(
   "-DSS_ENABLE_CONSTRAINTS=0 -DSS_ENABLE_PERFORMANCE=0" # no per-signal table at all
   "-DSS_ENABLE_SLOW_WATCH=0"
   "-DSS_ENABLE_HOOKS=0"
+  "-DSS_ENABLE_WATCHDOGS=0"
   "$(echo $OFF)"                                        # core only
 )
 failed=0

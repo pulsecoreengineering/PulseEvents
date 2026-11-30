@@ -245,7 +245,7 @@
 // Your sketch and the library's .cpp are compiled separately. If they see
 // different sizes, they disagree about the layout of a SignalSlot object and
 // memory is corrupted at run time. The settings that change the layout are the
-// template arguments below. Each SignalSlot constructor calls check(), which the
+// template arguments below. update() and emitNow() call check(), which the
 // library compiles only for its own settings, so a mismatch fails the link with
 //   undefined reference to `SignalSlot_settings_differ_from_library<...>::check()'
 // (Template arguments, not a pasted macro name: the Arduino builder preprocesses

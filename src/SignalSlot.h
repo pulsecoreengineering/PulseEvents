@@ -74,13 +74,13 @@ union Arg {
     uint64_t    ul;
     double      d;                         // on AVR a double is 4 bytes, like float
     struct { int32_t x, y; } xy;
-    Arg() : ul(0) {}
+    constexpr Arg() : ul(0) {}
     static Arg Long(int64_t v)            { Arg a; a.l = v; return a; }
     static Arg ULong(uint64_t v)          { Arg a; a.ul = v; return a; }
     static Arg Double(double v)           { Arg a; a.d = v; return a; }
     static Arg Pair(int32_t x, int32_t y) { Arg a; a.xy.x = x; a.xy.y = y; return a; }
 #else
-    Arg() : u(0) {}
+    constexpr Arg() : u(0) {}
 #endif
     static Arg Int(int32_t v)      { Arg a; a.i = v; return a; }
     static Arg Uint(uint32_t v)    { Arg a; a.u = v; return a; }
@@ -110,8 +110,11 @@ typedef void (*SSAfterHook)(SignalId id, Arg arg);
 
 class SignalSlot {
 public:
-    // Calls the settings check first (see the end of SignalSlotConfig.h).
-    SignalSlot() { SSSettingsCheck::check(); init(); }
+    // Every member starts at zero (see the data section), and the constructor is
+    // constexpr, so a global SignalSlot is ready before any code runs. A global
+    // object in another file may connect to it from its own constructor, and
+    // nothing clears that connection afterwards.
+    constexpr SignalSlot() {}
 
     // begin() exists for API familiarity (no hardware to init). reset() clears everything;
     // called from inside a slot, it waits until the current event has finished.
@@ -172,12 +175,15 @@ public:
     // -----------------------------------------------------------
     bool emit(SignalRef id, Arg arg = Arg());               // queued. main context.
     bool emitFromISR(SignalRef id, Arg arg = Arg());        // queued. safe inside an ISR.
-    bool emitNow(SignalRef id, Arg arg = Arg());            // synchronous. main context only.
+    bool emitNow(SignalRef id, Arg arg = Arg()) {          // synchronous. main context only.
+        SSSettingsCheck::check();                          // see the end of SignalSlotConfig.h
+        return runEmitNow(id, arg);
+    }
                                                            // false if nested deeper than SS_MAX_NESTING.
 
     // Run from loop(): services scheduler/debounce/playback/watchdogs, then
     // dispatches up to SS_MAX_EVENTS_PER_UPDATE queued events.
-    void update();
+    void update() { SSSettingsCheck::check(); runUpdate(); }   // check: see SignalSlotConfig.h
 
     // How long until update() next has timed work: a scheduled emit, a debounced
     // event, a playback step or a watchdog deadline. 0 means call update() now
@@ -284,7 +290,7 @@ public:
 #if SS_ENABLE_SLOW_WATCH
     // Report (via diagnostics) any slot that takes longer than thresholdMs.
     // NOTE: this DETECTS slow slots after they return; it cannot interrupt one.
-    void setSlowSlotThreshold(uint16_t thresholdMs) { slowThreshold = thresholdMs; }
+    void setSlowSlotThreshold(uint16_t thresholdMs) { slowThreshold = thresholdMs; slowSet = true; }
     bool wasSlowSlotDetected() const { return slowDetected; }
     void getLastSlowSlot(SignalId& id, uint32_t& durationMs) const { id = slowSig; durationMs = slowMs; }
 #endif
@@ -390,82 +396,89 @@ private:
     static void methodTrampoline(void* c, Arg a) { (static_cast<T*>(c)->*M)(a); }
 
     // ---- data ----
-    Slot     slots[SS_MAX_SLOTS];
-    uint8_t  slotCount;
-    bool     slotsDirty;                  // tombstones / unsorted appends pending
-    uint8_t  dispatchLevel;
-    uint8_t  curDepth;
-    bool     resetPending;                // reset() was called from inside a slot
-    uint8_t  lastUid;                     // last slot handle handed out
-    uint8_t  muteBits[(SS_MAX_SIGNALS + 7) / 8];
-    uint8_t  latestBits[(SS_MAX_SIGNALS + 7) / 8];
+    Slot     slots[SS_MAX_SLOTS] {};
+    uint8_t  slotCount {};
+    bool     slotsDirty {};                  // tombstones / unsorted appends pending
+    uint8_t  dispatchLevel {};
+    uint8_t  curDepth {};
+    bool     resetPending {};                // reset() was called from inside a slot
+    uint8_t  lastUid {};                     // last slot handle handed out
+    uint8_t  muteBits[(SS_MAX_SIGNALS + 7) / 8] {};
+    uint8_t  latestBits[(SS_MAX_SIGNALS + 7) / 8] {};
 
-    Event    queue[SS_QUEUE_SIZE];
-    uint8_t  qHead, qTail, qCount;
-    uint16_t dropped;
-    uint8_t  qPeak;                       // most events queued at once
-    uint8_t  slotPeak;                    // most slots in use at once
+    Event    queue[SS_QUEUE_SIZE] {};
+    uint8_t  qHead {}, qTail {}, qCount {};
+    uint16_t dropped {};
+    uint8_t  qPeak {};                       // most events queued at once
+    uint8_t  slotPeak {};                    // most slots in use at once
 
 #if SS_ENABLE_CONSTRAINTS || SS_ENABLE_PERFORMANCE
-    Meta     meta[SS_MAX_SIGNALS];
+    Meta     meta[SS_MAX_SIGNALS] {};
 #endif
 #if SS_ENABLE_SCHEDULING
-    Sched    sched[SS_MAX_SCHEDULED];
-    uint8_t  schedPeak;                   // most schedules active at once
+    Sched    sched[SS_MAX_SCHEDULED] {};
+    uint8_t  schedPeak {};                   // most schedules active at once
 #endif
 #if SS_ENABLE_DEBOUNCING
-    Debounce deb[SS_MAX_DEBOUNCE];
-    uint8_t  debCount;
+    Debounce deb[SS_MAX_DEBOUNCE] {};
+    uint8_t  debCount {};
 #endif
 #if SS_ENABLE_DEPENDENCIES
-    Dep      deps[SS_MAX_DEPENDENCIES];
-    uint8_t  depCount;
+    Dep      deps[SS_MAX_DEPENDENCIES] {};
+    uint8_t  depCount {};
 #endif
 #if SS_ENABLE_CHAINS
-    Chain    chains[SS_MAX_CHAINS];
-    uint8_t  chainCount;
+    Chain    chains[SS_MAX_CHAINS] {};
+    uint8_t  chainCount {};
 #endif
 #if SS_ENABLE_RECORDING
-    Rec      rec[SS_MAX_RECORDING];
-    uint8_t  recCount;
-    bool     recording;
-    bool     playing;
-    uint8_t  playIdx;
-    uint32_t recStart;
-    uint32_t playStart;
-    float    playSpeed;
+    Rec      rec[SS_MAX_RECORDING] {};
+    uint8_t  recCount {};
+    bool     recording {};
+    bool     playing {};
+    uint8_t  playIdx {};
+    uint32_t recStart {};
+    uint32_t playStart {};
+    float    playSpeed {};
 #endif
 #if SS_ENABLE_WATCHDOGS
-    Watchdog dogs[SS_MAX_WATCHDOGS];
-    uint8_t  dogCount;
+    Watchdog dogs[SS_MAX_WATCHDOGS] {};
+    uint8_t  dogCount {};
 #endif
 #if SS_ENABLE_INPUTS
-    Input    inputs[SS_MAX_INPUTS];
-    uint8_t  inputCount;
-    uint16_t debounceMs, longPressMs, doubleClickMs;
+    Input    inputs[SS_MAX_INPUTS] {};
+    uint8_t  inputCount {};
+    uint16_t debounceMs {}, longPressMs {}, doubleClickMs {};
+    bool     timingSet {};                 // false: defaults are filled in by the first input
     // Set by the first watchPin()/addButton(). update() calls the input code only
     // through this, so a sketch that never adds an input does not link it.
-    void   (*inputPoll)(SignalSlot&, uint32_t);
+    void   (*inputPoll)(SignalSlot&, uint32_t) = nullptr;
 #endif
 #if SS_ENABLE_PERFORMANCE
-    bool     perfEnabled;
+    bool     perfEnabled {};
 #endif
 #if SS_ENABLE_SLOW_WATCH
-    uint16_t slowThreshold;
-    bool     slowDetected;
-    SignalId slowSig;
-    uint32_t slowMs;
+    uint16_t slowThreshold {};
+    bool     slowSet {};                   // false: use the 1000 ms default
+    bool     slowDetected {};
+    SignalId slowSig {};
+    uint32_t slowMs {};
 #endif
 #if SS_ENABLE_HOOKS
-    SSBeforeHook beforeHook;
-    SSAfterHook  afterHook;
+    SSBeforeHook beforeHook {};
+    SSAfterHook  afterHook {};
 #endif
-    SSDiagFn diagFn;
-    SSNameFn nameFn;
-    SSFlashNameFn flashNameFn;
+    SSDiagFn diagFn {};
+    SSNameFn nameFn {};
+    SSFlashNameFn flashNameFn {};
 
     // ---- internals ----
     void init();
+#if SS_ENABLE_SLOW_WATCH
+    uint16_t slowLimit() const { return slowSet ? slowThreshold : 1000; }   // 1000 ms until set
+#endif
+    void runUpdate();
+    bool runEmitNow(SignalId id, Arg arg);
     SlotHandle addSlot(Slot& s, uint8_t prio);
     void normalizeSlots();
     bool enqueue(SignalId id, const Arg& arg, uint8_t depth);

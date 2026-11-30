@@ -46,10 +46,9 @@
 // ---------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------
-// The constructor (inline in SignalSlot.h) calls init(), not reset(): a local
-// object's fields are garbage until cleared. It first calls check(), which
-// exists only for the settings this file was compiled with, so a sketch built
-// with other settings fails to link.
+// update() and emitNow() (inline in SignalSlot.h) call check(), which exists
+// only for the settings this file was compiled with, so a sketch built with
+// other settings fails to link.
 template <int A, int B, int C, int D, int E, int F, int G, int H, int I, int J, int K, int L,
           int M, int N, int O, int P, int Q, int R, int S, int T, int U, int V, int W, int X>
 void SignalSlot_settings_differ_from_library<A, B, C, D, E, F, G, H, I, J, K, L,
@@ -70,17 +69,11 @@ void SignalSlot::reset() {
     init();
 }
 
+// Every member's starting value is zero: defaults that are not zero (the slow-slot
+// limit, the button timings) are filled in when first needed. That keeps a
+// global object in .bss, with no copy of it in flash and no constructor to run.
 void SignalSlot::init() {
     memset((void*)this, 0, sizeof(*this));
-#if SS_ENABLE_SLOW_WATCH
-    slowThreshold = 1000;
-#endif
-#if SS_ENABLE_RECORDING
-    playSpeed = 1.0f;
-#endif
-#if SS_ENABLE_INPUTS
-    debounceMs = 30; longPressMs = 800; doubleClickMs = 300;
-#endif
 }
 
 void SignalSlot::diag(uint8_t code, SignalId id, uint8_t detail) {
@@ -348,7 +341,7 @@ bool SS_ISR_ATTR SignalSlot::emitFromISR(SignalRef id, Arg arg) {
     return enqueue(id, arg, 0);                   // drop is counted in droppedEvents()
 }
 
-bool SignalSlot::emitNow(SignalRef id, Arg arg) {
+bool SignalSlot::runEmitNow(SignalId id, Arg arg) {
     if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return false; }
     // Only synchronous nesting grows the stack, so it gets its own, tighter limit.
     if (dispatchLevel > SS_MAX_NESTING) { diag(SS_DIAG_CHAIN_DEPTH, id, dispatchLevel); return false; }
@@ -356,7 +349,7 @@ bool SignalSlot::emitNow(SignalRef id, Arg arg) {
     return true;                                  // true = id valid (rules may still have blocked it)
 }
 
-void SignalSlot::update() {
+void SignalSlot::runUpdate() {
     if (dispatchLevel) return;                    // not re-entrant
     uint32_t now = SS_MILLIS();
     (void)now;                                    // unused when every timed feature is off
@@ -491,7 +484,7 @@ void SignalSlot::fire(SignalId id, Arg arg, uint8_t depth, uint32_t now) {
         if (s.sig != id && s.sig != SS_ANY) continue;   // also skips tombstones (SS_NONE)
 
 #if SS_ENABLE_SLOW_WATCH
-        uint32_t slotStart = slowThreshold ? (uint32_t)SS_MILLIS() : 0;
+        uint32_t slotStart = slowLimit() ? (uint32_t)SS_MILLIS() : 0;
 #endif
         // connectOnce: remove it before the call, so an emitNow() of the same
         // signal from inside the slot cannot run it a second time.
@@ -505,9 +498,9 @@ void SignalSlot::fire(SignalId id, Arg arg, uint8_t depth, uint32_t now) {
             default: break;
         }
 #if SS_ENABLE_SLOW_WATCH
-        if (slowThreshold) {
+        if (slowLimit()) {
             uint32_t d = (uint32_t)SS_MILLIS() - slotStart;
-            if (d > slowThreshold) {
+            if (d > slowLimit()) {
                 slowDetected = true; slowSig = id; slowMs = d;
                 diag(SS_DIAG_SLOW_SLOT, id, d > 255 ? 255 : (uint8_t)d);
             }
@@ -830,6 +823,7 @@ static inline bool ssValidOrNone(SignalId s) { return s < SS_MAX_SIGNALS || s ==
 
 bool SignalSlot::addInput(uint8_t pin, uint8_t flags, SignalId a, SignalId b, SignalId c) {
     if (inputCount >= SS_MAX_INPUTS) { diag(SS_DIAG_POOL_FULL, a, 0); return false; }
+    if (!timingSet) { debounceMs = 30; longPressMs = 800; doubleClickMs = 300; timingSet = true; }
     Input& in = inputs[inputCount++];
     inputPoll = &SignalSlot::pollInputs;
     bool high = digitalRead(pin) == HIGH;          // start from the current level: no event for it
@@ -858,6 +852,7 @@ bool SignalSlot::addButton(uint8_t pin, SignalRef onClick, SignalRef onLongPress
 
 void SignalSlot::setButtonTiming(uint16_t debounce, uint16_t longPress, uint16_t doubleClick) {
     debounceMs = debounce; longPressMs = longPress; doubleClickMs = doubleClick;
+    timingSet = true;
 }
 
 void SignalSlot::emitInput(SignalId sig, uint8_t pin) {

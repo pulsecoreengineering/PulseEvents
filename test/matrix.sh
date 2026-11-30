@@ -65,5 +65,16 @@ else
   failed=1; echo "FAIL  headers break under -CC preprocessing:"; sed 's/^/      /' mismatch_check.log | head -5
 fi
 rm -f mismatch_check.cpp mismatch_check mismatch_check.log
+# A global object in another file may connect to the global bus from its own
+# constructor. That file is linked first, so its constructor runs first; the bus
+# must not wipe the connection afterwards (it has no run-time constructor).
+printf '#include <Arduino.h>\n#include "SignalSlot.h"\nextern SignalSlot ss;\nint fired = 0;\nstatic void onPing() { fired++; }\nstruct Registrar { Registrar() { ss.connect(0, onPing); } } registrar;\n' > init_a.cpp
+printf '#include <Arduino.h>\n#include "SignalSlot.h"\nuint32_t g_millis, g_micros_step; uint8_t g_pinLevel[64], g_pinMode[64]; MockSerial Serial;\nSignalSlot ss;\nextern int fired;\nint main() { ss.emit(0); ss.update(); return fired == 1 ? 0 : 1; }\n' > init_b.cpp
+if g++ -std=gnu++11 -I mock -I ../src init_a.cpp init_b.cpp ../src/SignalSlot.cpp -o init_check && ./init_check; then
+  printf 'ok    %-58s %s\n' "(connected from another file's global constructor)" "kept"
+else
+  failed=1; echo "FAIL  a connection made from another file's global constructor was lost"
+fi
+rm -f init_a.cpp init_b.cpp init_check
 make -s clean
 exit $failed

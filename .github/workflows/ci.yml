@@ -11,6 +11,20 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # library.properties and library.json must agree, the CHANGELOG must have an
+      # entry for the version, and a release tag v1.2.3 must match it.
+      - name: Check version numbers
+        run: |
+          props=$(sed -n 's/^version=//p' library.properties)
+          json=$(python3 -c "import json; print(json.load(open('library.json'))['version'])")
+          echo "library.properties: $props   library.json: $json"
+          [ "$props" = "$json" ] || { echo "library.properties and library.json disagree"; exit 1; }
+          grep -q "^## $props\b" CHANGELOG.md || { echo "CHANGELOG.md has no entry for $props"; exit 1; }
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag=${GITHUB_REF#refs/tags/v}
+            [ "$tag" = "$props" ] || { echo "tag v$tag does not match version $props"; exit 1; }
+          fi
+
       # Once per preset and once with each feature compiled out (ASan + UBSan, -Werror).
       - name: Run host tests in every configuration
         run: bash test/matrix.sh
@@ -37,6 +51,16 @@ jobs:
           bash test/avr/measure.sh atmega328p  "Uno, everything on" \
             -DSS_ENABLE_CHAINS=1 -DSS_ENABLE_RECORDING=1 -DSS_ENABLE_PERFORMANCE=1 \
             -DSS_ENABLE_SLOW_WATCH=1 -DSS_ENABLE_HOOKS=1
+
+  lint:
+    name: Arduino Lint (Library Manager rules)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: arduino/arduino-lint-action@v2
+        with:
+          library-manager: submit
+          compliance: specification
 
   boards:
     name: Examples on ${{ matrix.board.fqbn }}

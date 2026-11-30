@@ -140,6 +140,28 @@ static void test_scheduler_reuse_and_handles() {
 #endif
 }
 
+static void test_handle_reuse() {
+    printf("schedule handles stay unique across many reuses of one entry\n");
+#if SS_ENABLE_SCHEDULING
+    resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotA);
+    SchedHandle first = ss.schedule(SIG_A, 1);
+    advance(ss, 1);                                  // it fires and its entry is free again
+    bool clash = false;
+    for (int i = 0; i < 300; i++) {                  // an 8-bit generation repeats after 256
+        SchedHandle h = ss.schedule(SIG_A, 1);
+        if (h == first || h == SS_INVALID_HANDLE) clash = true;
+        advance(ss, 1);
+    }
+    CHECK(!clash);
+    SchedHandle live = ss.schedule(SIG_A, 1000);
+    CHECK(!ss.cancel(first));                        // the old handle must not stop the live one
+    CHECK(ss.cancel(live));
+    CHECK(cntA == 301);
+#else
+    SKIPPED("scheduling");
+#endif
+}
+
 static void test_scheduler_full() {
     printf("scheduler: a full table is reported\n");
 #if SS_ENABLE_SCHEDULING
@@ -1062,6 +1084,7 @@ int main() {
     test_payload_ctx_method_wildcard();
     test_invalid_ids_and_pool_limits();
     test_scheduler_reuse_and_handles();
+    test_handle_reuse();
     test_scheduler_full();
     test_millis_rollover();
     test_long_intervals();

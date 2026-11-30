@@ -679,6 +679,30 @@ bool SignalSlot::areDependenciesMet(SignalRef id) {
 // Scheduler
 // ---------------------------------------------------------------
 #if SS_ENABLE_SCHEDULING
+// A handle is the entry's index in its low bits and, in every bit the index does
+// not need, a generation that changes each time the entry is reused. An old
+// handle only matches a new schedule after that many reuses of the same entry:
+// 16384 with the 4 entries of TINY, 4096 with LARGE's 16.
+#if SS_MAX_SCHEDULED <= 2
+  #define SS_SCHED_INDEX_BITS 1
+#elif SS_MAX_SCHEDULED <= 4
+  #define SS_SCHED_INDEX_BITS 2
+#elif SS_MAX_SCHEDULED <= 8
+  #define SS_SCHED_INDEX_BITS 3
+#elif SS_MAX_SCHEDULED <= 16
+  #define SS_SCHED_INDEX_BITS 4
+#elif SS_MAX_SCHEDULED <= 32
+  #define SS_SCHED_INDEX_BITS 5
+#elif SS_MAX_SCHEDULED <= 64
+  #define SS_SCHED_INDEX_BITS 6
+#elif SS_MAX_SCHEDULED <= 128
+  #define SS_SCHED_INDEX_BITS 7
+#else
+  #define SS_SCHED_INDEX_BITS 8
+#endif
+static const uint16_t SS_SCHED_INDEX_MASK = (uint16_t)((1u << SS_SCHED_INDEX_BITS) - 1);
+static const uint16_t SS_SCHED_GEN_MASK   = (uint16_t)((1u << (16 - SS_SCHED_INDEX_BITS)) - 1);
+
 SchedHandle SignalSlot::schedule(SignalRef id, uint32_t delayMs, Arg arg, bool repeat, uint32_t intervalMs) {
     if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return SS_INVALID_HANDLE; }
     for (uint8_t i = 0; i < SS_MAX_SCHEDULED; i++) {
@@ -688,11 +712,15 @@ SchedHandle SignalSlot::schedule(SignalRef id, uint32_t delayMs, Arg arg, bool r
             s.arg = arg;
             s.interval = intervalMs;
             s.sig = id;
-            s.gen++;
             s.flags = SCHED_ACTIVE | ((repeat && intervalMs) ? SCHED_REPEAT : 0);
             uint8_t active = activeScheduled();
             if (active > schedPeak) schedPeak = active;
-            return (SchedHandle)(((SchedHandle)s.gen << 8) | i);
+            SchedHandle h;
+            do {                                          // SS_INVALID_HANDLE is never handed out
+                s.gen = (uint16_t)((s.gen + 1u) & SS_SCHED_GEN_MASK);
+                h = (SchedHandle)((s.gen << SS_SCHED_INDEX_BITS) | i);
+            } while (h == SS_INVALID_HANDLE);
+            return h;
         }
     }
     diag(SS_DIAG_SCHED_FULL, id, 0);
@@ -707,7 +735,8 @@ uint8_t SignalSlot::activeScheduled() const {
 
 bool SignalSlot::cancel(SchedHandle h) {
     if (h == SS_INVALID_HANDLE) return false;
-    uint8_t idx = (uint8_t)(h & 0xFF), gen = (uint8_t)(h >> 8);
+    uint8_t  idx = (uint8_t)(h & SS_SCHED_INDEX_MASK);
+    uint16_t gen = (uint16_t)(h >> SS_SCHED_INDEX_BITS);
     if (idx >= SS_MAX_SCHEDULED) return false;
     if (!(sched[idx].flags & SCHED_ACTIVE) || sched[idx].gen != gen) return false;   // stale handle
     sched[idx].flags = 0;

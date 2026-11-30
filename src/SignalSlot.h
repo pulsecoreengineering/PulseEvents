@@ -366,7 +366,7 @@ private:
 #endif
 
 #if SS_ENABLE_SCHEDULING
-    struct Sched { uint32_t due; uint32_t interval; Arg arg; SignalId sig; uint8_t gen; uint8_t flags; };
+    struct Sched { uint32_t due; uint32_t interval; Arg arg; SignalId sig; uint8_t flags; uint16_t gen; };
     enum { SCHED_ACTIVE = 1, SCHED_REPEAT = 2 };
 #endif
 #if SS_ENABLE_DEBOUNCING

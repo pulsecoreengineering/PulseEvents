@@ -5,7 +5,7 @@
 cd "$(dirname "$0")" || exit 1
 OFF="-DSS_ENABLE_PRIORITIES=0 -DSS_ENABLE_CONSTRAINTS=0 -DSS_ENABLE_DEBOUNCING=0 -DSS_ENABLE_DEPENDENCIES=0
      -DSS_ENABLE_SCHEDULING=0 -DSS_ENABLE_CHAINS=0 -DSS_ENABLE_RECORDING=0 -DSS_ENABLE_PERFORMANCE=0
-     -DSS_ENABLE_SLOW_WATCH=0 -DSS_ENABLE_HOOKS=0 -DSS_ENABLE_WATCHDOGS=0"
+     -DSS_ENABLE_SLOW_WATCH=0 -DSS_ENABLE_HOOKS=0 -DSS_ENABLE_WATCHDOGS=0 -DSS_ENABLE_INPUTS=0"
 configs=(
   ""                                                    # LARGE preset, everything on
   "-DSS_PRESET_TINY"
@@ -22,6 +22,7 @@ configs=(
   "-DSS_ENABLE_SLOW_WATCH=0"
   "-DSS_ENABLE_HOOKS=0"
   "-DSS_ENABLE_WATCHDOGS=0"
+  "-DSS_ENABLE_INPUTS=0"
   "$(echo $OFF)"                                        # core only
 )
 failed=0
@@ -41,8 +42,12 @@ for c in "${configs[@]}"; do
 done
 # A sketch compiled with other settings than the library must fail to link
 # (see the settings check at the end of SignalSlotConfig.h), not corrupt memory.
-printf '#include <Arduino.h>\n#include "SignalSlot.h"\nint main() { SignalSlot ss; ss.update(); }\n' > mismatch_check.cpp
+printf '#include <Arduino.h>\n#include "SignalSlot.h"\nuint32_t g_millis, g_micros_step; uint8_t g_pinLevel[64], g_pinMode[64]; MockSerial Serial;\nint main() { SignalSlot ss; ss.update(); }\n' > mismatch_check.cpp
 g++ -std=gnu++11 -I mock -I ../src -c ../src/SignalSlot.cpp -o SignalSlot.o
+# positive control: the same program with matching settings must link
+if ! g++ -std=gnu++11 -I mock -I ../src mismatch_check.cpp SignalSlot.o -o mismatch_check 2>mismatch_check.log; then
+  failed=1; echo "FAIL  a matching build did not link:"; sed 's/^/      /' mismatch_check.log | head -5
+fi
 if g++ -std=gnu++11 -DSS_MAX_SLOTS=4 -I mock -I ../src mismatch_check.cpp SignalSlot.o -o mismatch_check 2>mismatch_check.log; then
   failed=1; echo "FAIL  mismatched settings linked without an error"
 elif grep -q SignalSlot_settings_differ_from_library mismatch_check.log; then

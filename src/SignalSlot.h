@@ -228,6 +228,25 @@ public:
     bool isWatchdogArmed(SignalId expected) const;
 #endif
 
+#if SS_ENABLE_INPUTS
+    // Pins are read in update(), so call it every few milliseconds for these to work.
+    //
+    // watchPin: emits `sig` with Arg::Int(HIGH or LOW) each time the pin changes
+    // level and then stays there for the debounce time. Set the pin's mode yourself.
+    bool watchPin(uint8_t pin, SignalId sig);
+    // addButton: a push button between `pin` and GND (this switches the internal
+    // pull-up on). onClick fires for a short press. onLongPress fires once while the
+    // button is still held after the long-press time, and the release after it is
+    // not a click. With onDoubleClick set, a click waits the double-click time after
+    // release to be sure no second press follows, and two quick presses give one
+    // onDoubleClick and no click. Pass SS_NONE for any you do not need. Each event
+    // carries the pin number (Arg::Uint), so one slot can serve several buttons.
+    bool addButton(uint8_t pin, SignalId onClick, SignalId onLongPress = SS_NONE, SignalId onDoubleClick = SS_NONE);
+    // Times used by every input. Defaults: 30 ms debounce, 800 ms long press,
+    // 300 ms double click.
+    void setButtonTiming(uint16_t debounceMs, uint16_t longPressMs, uint16_t doubleClickMs);
+#endif
+
 #if SS_ENABLE_PERFORMANCE
     void enablePerformanceMonitoring(bool enable) { perfEnabled = enable; }
     bool getStats(SignalId id, uint16_t& fireCount, uint32_t& avgMicros) const;
@@ -327,6 +346,11 @@ private:
 #if SS_ENABLE_RECORDING
     struct Rec { uint32_t t; Arg arg; SignalId sig; };
 #endif
+#if SS_ENABLE_INPUTS
+    enum { IN_RAW = 1, IN_STABLE = 2, IN_BUTTON = 4, IN_LONG_SENT = 8, IN_WAIT_DOUBLE = 16, IN_SUPPRESS = 32 };
+    // t: press start (long press) or release time (double click), never both at once
+    struct Input { uint32_t rawSince; uint32_t t; uint8_t pin; uint8_t flags; SignalId a, b, c; };
+#endif
 #if SS_ENABLE_WATCHDOGS
     struct Watchdog { uint32_t deadline; uint32_t timeout; SignalId trigger; SignalId expected; SignalId fault; uint8_t armed; };
 #endif
@@ -384,6 +408,14 @@ private:
     Watchdog dogs[SS_MAX_WATCHDOGS];
     uint8_t  dogCount;
 #endif
+#if SS_ENABLE_INPUTS
+    Input    inputs[SS_MAX_INPUTS];
+    uint8_t  inputCount;
+    uint16_t debounceMs, longPressMs, doubleClickMs;
+    // Set by the first watchPin()/addButton(). update() calls the input code only
+    // through this, so a sketch that never adds an input does not link it.
+    void   (*inputPoll)(SignalSlot&, uint32_t);
+#endif
 #if SS_ENABLE_PERFORMANCE
     bool     perfEnabled;
 #endif
@@ -428,6 +460,12 @@ private:
 #if SS_ENABLE_RECORDING
     void recordEvent(SignalId id, const Arg& arg, uint32_t now);
     void servicePlayback(uint32_t now);
+#endif
+#if SS_ENABLE_INPUTS
+    bool addInput(uint8_t pin, uint8_t flags, SignalId a, SignalId b, SignalId c);
+    void serviceInputs(uint32_t now);
+    static void pollInputs(SignalSlot& s, uint32_t now) { s.serviceInputs(now); }
+    void emitInput(SignalId sig, uint8_t pin);
 #endif
 #if SS_ENABLE_WATCHDOGS
     void serviceWatchdogs(uint32_t now);

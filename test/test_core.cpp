@@ -6,6 +6,8 @@
 
 uint32_t g_millis = 0;
 uint32_t g_micros_step = 0;
+uint8_t g_pinLevel[64];
+uint8_t g_pinMode[64];
 MockSerial Serial;
 
 int g_fail = 0, g_checks = 0;
@@ -850,6 +852,92 @@ static void test_latest_only() {
     CHECK(cntA == 4 && lastArg == 5);
 }
 
+#if SS_ENABLE_INPUTS
+static int clicks, longs, doubles; static uint32_t lastPinArg, lastInputAt;
+static void onClick(Arg a)  { clicks++;  lastPinArg = a.u; lastInputAt = g_millis; }
+static void onLong(Arg a)   { longs++;   lastPinArg = a.u; lastInputAt = g_millis; }
+static void onDouble(Arg a) { doubles++; lastPinArg = a.u; lastInputAt = g_millis; }
+static void setPin(uint8_t p, int level) { g_pinLevel[p] = (uint8_t)level; }
+static void resetInputs() { clicks = longs = doubles = 0; lastPinArg = lastInputAt = 0; memset(g_pinLevel, HIGH, sizeof(g_pinLevel)); }
+#endif
+
+static void test_inputs() {
+    printf("inputs: watched pins and buttons (debounce, click, long press, double click)\n");
+#if SS_ENABLE_INPUTS
+    // A level change counts once it has held for 30 ms; one update is needed to
+    // notice it, so the event comes 31 ms after the pin settles.
+    resetGlobals(); resetInputs(); SignalSlot ss;
+    ss.connect(SIG_A, slotAArg);
+    CHECK(ss.watchPin(3, SIG_A));
+    advance(ss, 100); CHECK(cntA == 0);              // no event for the level it started at
+    setPin(3, LOW); advance(ss, 3); setPin(3, HIGH); advance(ss, 3); setPin(3, LOW);   // bounce
+    uint32_t settled = g_millis;
+    advance(ss, 30); CHECK(cntA == 0);
+    advance(ss, 1);  CHECK(cntA == 1 && lastArg == LOW && g_millis - settled == 31);
+    setPin(3, HIGH); advance(ss, 31);
+    CHECK(cntA == 2 && lastArg == HIGH);
+    setPin(3, LOW); advance(ss, 10); setPin(3, HIGH); advance(ss, 100);
+    CHECK(cntA == 2);                                // a 10 ms glitch is ignored
+    CHECK(!ss.watchPin(4, SS_MAX_SIGNALS));
+
+    // click and long press
+    resetGlobals(); resetInputs(); SignalSlot b;
+    b.connect(SIG_A, onClick); b.connect(SIG_B, onLong); b.connect(SIG_C, onDouble);
+    CHECK(b.addButton(5, SIG_A, SIG_B));
+    CHECK(g_pinMode[5] == INPUT_PULLUP);
+    setPin(5, LOW); advance(b, 100); setPin(5, HIGH);
+    uint32_t released = g_millis;
+    advance(b, 30); CHECK(clicks == 0);
+    advance(b, 1);  CHECK(clicks == 1 && lastPinArg == 5 && g_millis - released == 31);
+    setPin(5, LOW);
+    uint32_t pressed = g_millis;
+    advance(b, 830); CHECK(longs == 0);
+    advance(b, 1);   CHECK(longs == 1 && g_millis - pressed == 831);   // 31 + 800, still held
+    advance(b, 1000); CHECK(longs == 1);             // once per press
+    setPin(5, HIGH); advance(b, 100);
+    CHECK(clicks == 1);                              // the release after a long press is not a click
+    b.setButtonTiming(5, 200, 100);
+    setPin(5, LOW); advance(b, 20); setPin(5, HIGH);
+    released = g_millis;
+    advance(b, 6); CHECK(clicks == 2 && g_millis - released == 6);     // 5 ms debounce now
+
+    // double click
+    resetGlobals(); resetInputs(); SignalSlot d;
+    d.connect(SIG_A, onClick); d.connect(SIG_C, onDouble);
+    d.addButton(6, SIG_A, SS_NONE, SIG_C);
+    setPin(6, LOW); advance(d, 60); setPin(6, HIGH); advance(d, 60);
+    setPin(6, LOW); advance(d, 60); setPin(6, HIGH); advance(d, 1000);
+    CHECK(doubles == 1 && clicks == 0);              // two quick presses: one double, no click
+    setPin(6, LOW); advance(d, 60); setPin(6, HIGH);
+    uint32_t rel = g_millis;
+    advance(d, 331); CHECK(clicks == 0);             // waits out the 300 ms window...
+    advance(d, 1);   CHECK(clicks == 1 && g_millis - rel == 332);   // ...then it is a click
+    setPin(6, LOW); advance(d, 60); setPin(6, HIGH); advance(d, 500);
+    setPin(6, LOW); advance(d, 60); setPin(6, HIGH); advance(d, 500);
+    CHECK(clicks == 3 && doubles == 1);              // too far apart: two clicks
+
+    // update() called too rarely to see the window end: the late press still
+    // produces the pending click first, then counts as a new press
+    setPin(6, LOW); advance(d, 60); setPin(6, HIGH); advance(d, 40);   // waiting for a second press
+    setPin(6, LOW); advance(d, 1);
+    g_millis += 400; d.update();
+    CHECK(clicks == 4 && doubles == 1);
+    setPin(6, HIGH); advance(d, 500);
+    CHECK(clicks == 5);
+
+    // limits, and msUntilNext() keeps the pins polled
+    resetGlobals(); resetInputs(); SignalSlot f; f.setDiagnosticsCallback(onDiag);
+    CHECK(!f.addButton(7, SS_MAX_SIGNALS));
+    CHECK(f.msUntilNext() == SS_NO_DEADLINE);
+    for (int i = 0; i < SS_MAX_INPUTS; i++) CHECK(f.watchPin((uint8_t)(10 + i), SIG_A));
+    CHECK(!f.addButton(7, SIG_A));
+    CHECK(sawDiag(SS_DIAG_POOL_FULL));
+    CHECK(f.msUntilNext() == SS_INPUT_POLL_MS);
+#else
+    SKIPPED("inputs");
+#endif
+}
+
 static void test_peaks() {
     printf("usage peaks\n");
     resetGlobals(); SignalSlot ss;
@@ -903,6 +991,7 @@ int main() {
     test_perf_and_info();
     test_handles_once_mute();
     test_latest_only();
+    test_inputs();
     test_watchdogs();
     test_ms_until_next();
     test_peaks();

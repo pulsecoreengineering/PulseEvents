@@ -8,6 +8,7 @@
 #include "SignalSlot.h"
 
 extern uint32_t g_millis;
+extern uint8_t g_pinLevel[64];
 extern int g_fail, g_checks;
 #define CHECK(cond) do { g_checks++; if (!(cond)) { g_fail++; printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); } } while (0)
 
@@ -33,7 +34,7 @@ void slotAll(void*, SignalId, Arg)   { fires++; }
 __attribute__((unused)) bool coin()  { return rnd(2) == 0; }
 
 void act(bool inSlot) {
-    switch (rnd(19)) {
+    switch (rnd(20)) {
         case 0:  S->emit(anyId(), Arg::Int((int32_t)rnd(1000))); break;
         case 1:  S->emitNow(anyId()); break;
         case 2:  S->emitFromISR(anyId(), Arg::Uint(rnd(1000))); break;
@@ -85,6 +86,11 @@ void act(bool inSlot) {
                  }
                  break;
         case 18: S->setLatestOnly(anyId(), rnd(2) == 0); break;
+#if SS_ENABLE_INPUTS
+        case 19: if (rnd(2)) S->addButton((uint8_t)rnd(8), anyId(), rnd(2) ? anyId() : SS_NONE, rnd(2) ? anyId() : SS_NONE);
+                 else S->watchPin((uint8_t)rnd(8), anyId());
+                 break;
+#endif
 #if SS_ENABLE_WATCHDOGS
         case 16: switch (rnd(3)) {
                      case 0:  S->addWatchdog(anyId(), anyId(), 1 + rnd(300), anyId()); break;
@@ -109,6 +115,7 @@ void run_stress_tests() {
         for (int i = 0; i < 8; i++) { handles[i] = SS_INVALID_HANDLE; slotHandles[i] = SS_NO_SLOT; }
         for (int step = 0; step < steps; step++) {
             act(false);
+            if (rnd(3) == 0) g_pinLevel[rnd(8)] ^= 1;     // pins bounce and change at random
             g_millis += rnd(20);
             bus.update();
             if (bus.queuedEvents() > SS_QUEUE_SIZE) overfull++;

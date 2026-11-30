@@ -50,16 +50,16 @@
 // object's fields are garbage until cleared. It first calls check(), which
 // exists only for the settings this file was compiled with, so a sketch built
 // with other settings fails to link.
-template <int A, int B, int C, int D, int E, int F, int G, int H, int I, int J, int K,
-          int L, int M, int N, int O, int P, int Q, int R, int S, int T, int U>
-void SignalSlot_settings_differ_from_library<A, B, C, D, E, F, G, H, I, J, K,
-                                             L, M, N, O, P, Q, R, S, T, U>::check() {}
+template <int A, int B, int C, int D, int E, int F, int G, int H, int I, int J, int K, int L,
+          int M, int N, int O, int P, int Q, int R, int S, int T, int U, int V, int W>
+void SignalSlot_settings_differ_from_library<A, B, C, D, E, F, G, H, I, J, K, L,
+                                             M, N, O, P, Q, R, S, T, U, V, W>::check() {}
 template struct SignalSlot_settings_differ_from_library<
     SS_ENABLE_PRIORITIES, SS_ENABLE_CONSTRAINTS, SS_ENABLE_DEBOUNCING, SS_ENABLE_DEPENDENCIES,
     SS_ENABLE_SCHEDULING, SS_ENABLE_CHAINS, SS_ENABLE_RECORDING, SS_ENABLE_PERFORMANCE,
-    SS_ENABLE_SLOW_WATCH, SS_ENABLE_HOOKS, SS_ENABLE_WATCHDOGS,
+    SS_ENABLE_SLOW_WATCH, SS_ENABLE_HOOKS, SS_ENABLE_WATCHDOGS, SS_ENABLE_INPUTS,
     SS_MAX_SIGNALS, SS_MAX_SLOTS, SS_QUEUE_SIZE, SS_MAX_SCHEDULED, SS_MAX_DEBOUNCE,
-    SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING, SS_MAX_WATCHDOGS>;
+    SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING, SS_MAX_WATCHDOGS, SS_MAX_INPUTS>;
 
 bool SignalSlot::begin() { return true; }   // no hardware to initialise; kept for API familiarity
 
@@ -77,6 +77,9 @@ void SignalSlot::init() {
 #endif
 #if SS_ENABLE_RECORDING
     playSpeed = 1.0f;
+#endif
+#if SS_ENABLE_INPUTS
+    debounceMs = 30; longPressMs = 800; doubleClickMs = 300;
 #endif
 }
 
@@ -369,6 +372,9 @@ void SignalSlot::update() {
 #if SS_ENABLE_WATCHDOGS
     serviceWatchdogs(now);
 #endif
+#if SS_ENABLE_INPUTS
+    if (inputPoll) inputPoll(*this, now);
+#endif
     uint8_t budget = SS_MAX_EVENTS_PER_UPDATE;
     Event e;
     while (budget && dequeue(e)) {
@@ -410,6 +416,9 @@ uint32_t SignalSlot::msUntilNext() const {
         uint32_t w = target > elapsed ? target - elapsed : 0;
         if (w < next) next = w;
     }
+#endif
+#if SS_ENABLE_INPUTS
+    if (inputCount && next > SS_INPUT_POLL_MS) next = SS_INPUT_POLL_MS;   // pins need reading
 #endif
     return next;
 }
@@ -814,6 +823,101 @@ void SignalSlot::servicePlayback(uint32_t now) {
 #endif
 
 // ---------------------------------------------------------------
+// Inputs: watched pins and buttons, read in update()
+// ---------------------------------------------------------------
+#if SS_ENABLE_INPUTS
+static inline bool ssValidOrNone(SignalId s) { return s < SS_MAX_SIGNALS || s == SS_NONE; }
+
+bool SignalSlot::addInput(uint8_t pin, uint8_t flags, SignalId a, SignalId b, SignalId c) {
+    if (inputCount >= SS_MAX_INPUTS) { diag(SS_DIAG_POOL_FULL, a, 0); return false; }
+    Input& in = inputs[inputCount++];
+    inputPoll = &SignalSlot::pollInputs;
+    bool high = digitalRead(pin) == HIGH;          // start from the current level: no event for it
+    in.rawSince = SS_MILLIS();
+    in.t = 0;
+    in.pin = pin;
+    in.flags = (uint8_t)(flags | (high ? (IN_RAW | IN_STABLE) : 0));
+    in.a = a; in.b = b; in.c = c;
+    return true;
+}
+
+bool SignalSlot::watchPin(uint8_t pin, SignalId sig) {
+    if (sig >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, sig, 0); return false; }
+    return addInput(pin, 0, sig, SS_NONE, SS_NONE);
+}
+
+bool SignalSlot::addButton(uint8_t pin, SignalId onClick, SignalId onLongPress, SignalId onDoubleClick) {
+    if (!ssValidOrNone(onClick) || !ssValidOrNone(onLongPress) || !ssValidOrNone(onDoubleClick)) {
+        diag(SS_DIAG_BAD_SIGNAL, onClick, 0);
+        return false;
+    }
+    if (inputCount >= SS_MAX_INPUTS) { diag(SS_DIAG_POOL_FULL, onClick, 0); return false; }
+    pinMode(pin, INPUT_PULLUP);
+    return addInput(pin, IN_BUTTON, onClick, onLongPress, onDoubleClick);
+}
+
+void SignalSlot::setButtonTiming(uint16_t debounce, uint16_t longPress, uint16_t doubleClick) {
+    debounceMs = debounce; longPressMs = longPress; doubleClickMs = doubleClick;
+}
+
+void SignalSlot::emitInput(SignalId sig, uint8_t pin) {
+    if (sig == SS_NONE) return;
+    if (!enqueue(sig, Arg::Uint(pin), 0)) diag(SS_DIAG_QUEUE_FULL, sig, 0);
+}
+
+void SignalSlot::serviceInputs(uint32_t now) {
+    for (uint8_t i = 0; i < inputCount; i++) {
+        Input& in = inputs[i];
+        bool high = digitalRead(in.pin) == HIGH;
+
+        // Debounce: a new level must hold for debounceMs before it counts.
+        if (high != ((in.flags & IN_RAW) != 0)) { in.flags ^= IN_RAW; in.rawSince = now; }
+        bool changed = high != ((in.flags & IN_STABLE) != 0) && (uint32_t)(now - in.rawSince) >= debounceMs;
+        if (changed) in.flags ^= IN_STABLE;
+
+        if (!(in.flags & IN_BUTTON)) {                      // watchPin: report the new level
+            if (changed && !enqueue(in.a, Arg::Int(high ? HIGH : LOW), 0)) diag(SS_DIAG_QUEUE_FULL, in.a, 0);
+            continue;
+        }
+
+        bool pressed = !(in.flags & IN_STABLE);            // button to GND: LOW is pressed
+        if (changed && pressed) {
+            if (in.flags & IN_WAIT_DOUBLE) {
+                in.flags &= (uint8_t)~IN_WAIT_DOUBLE;
+                if ((uint32_t)(now - in.t) <= doubleClickMs) {
+                    emitInput(in.c, in.pin);                // second press in time: a double click
+                    in.flags |= IN_SUPPRESS;                // its release is not a click
+                } else {
+                    emitInput(in.a, in.pin);                // too late: the first was a single click
+                }
+            }
+            in.flags &= (uint8_t)~IN_LONG_SENT;
+            in.t = now;                                     // press start, for the long press
+        } else if (changed) {                               // released
+            if (in.flags & (IN_LONG_SENT | IN_SUPPRESS)) {
+                in.flags &= (uint8_t)~(IN_LONG_SENT | IN_SUPPRESS);
+            } else if (in.c != SS_NONE) {
+                in.flags |= IN_WAIT_DOUBLE;                 // maybe the first of a double click
+                in.t = now;
+            } else {
+                emitInput(in.a, in.pin);                    // a click
+            }
+        }
+
+        if (pressed && in.b != SS_NONE && !(in.flags & (IN_LONG_SENT | IN_SUPPRESS)) &&
+            (uint32_t)(now - in.t) >= longPressMs) {
+            in.flags |= IN_LONG_SENT;
+            emitInput(in.b, in.pin);                        // still held: a long press
+        }
+        if (!pressed && (in.flags & IN_WAIT_DOUBLE) && (uint32_t)(now - in.t) > doubleClickMs) {
+            in.flags &= (uint8_t)~IN_WAIT_DOUBLE;
+            emitInput(in.a, in.pin);                        // no second press came: a single click
+        }
+    }
+}
+#endif
+
+// ---------------------------------------------------------------
 // Watchdogs
 // ---------------------------------------------------------------
 #if SS_ENABLE_WATCHDOGS
@@ -933,6 +1037,9 @@ void SignalSlot::printSystemState(Print& out) {
 #endif
 #if SS_ENABLE_CHAINS
     out.print(F("chains: ")); out.println((int)chainCount);
+#endif
+#if SS_ENABLE_INPUTS
+    out.print(F("inputs: ")); out.print((int)inputCount); out.print('/'); out.println((int)SS_MAX_INPUTS);
 #endif
 #if SS_ENABLE_WATCHDOGS
     { uint8_t armed = 0; for (uint8_t i = 0; i < dogCount; i++) if (dogs[i].armed) armed++;

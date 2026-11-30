@@ -140,6 +140,28 @@ static void test_scheduler_reuse_and_handles() {
 #endif
 }
 
+static void test_handle_reuse() {
+    printf("schedule handles stay unique across many reuses of one entry\n");
+#if SS_ENABLE_SCHEDULING
+    resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotA);
+    SchedHandle first = ss.schedule(SIG_A, 1);
+    advance(ss, 1);                                  // it fires and its entry is free again
+    bool clash = false;
+    for (int i = 0; i < 300; i++) {                  // an 8-bit generation repeats after 256
+        SchedHandle h = ss.schedule(SIG_A, 1);
+        if (h == first || h == SS_INVALID_HANDLE) clash = true;
+        advance(ss, 1);
+    }
+    CHECK(!clash);
+    SchedHandle live = ss.schedule(SIG_A, 1000);
+    CHECK(!ss.cancel(first));                        // the old handle must not stop the live one
+    CHECK(ss.cancel(live));
+    CHECK(cntA == 301);
+#else
+    SKIPPED("scheduling");
+#endif
+}
+
 static void test_scheduler_full() {
     printf("scheduler: a full table is reported\n");
 #if SS_ENABLE_SCHEDULING
@@ -540,6 +562,28 @@ static void test_recording_playback() {
     cntA = 0; g_millis = 9000;
     ss.startPlayback(2.0f);
     g_millis = 9125; ss.update(); ss.update(); CHECK(cntA == 3);
+
+    // half speed in 1/256 steps: the gaps of 100 and 250 ms become 200 and 500 ms
+    cntA = 0; g_millis = 20000;
+    CHECK(ss.startPlaybackScaled(128));
+    ss.update();
+    g_millis = 20199; ss.update(); CHECK(cntA == 1);
+    g_millis = 20200; ss.update(); ss.update(); CHECK(cntA == 2);
+    g_millis = 20499; ss.update(); CHECK(cntA == 2);
+    g_millis = 20500; ss.update(); ss.update(); CHECK(cntA == 3);
+
+    // 1.5x: 100 and 250 ms become 66 and 166 ms (rounded down, as before)
+    cntA = 0; g_millis = 30000;
+    CHECK(ss.startPlayback(1.5f));
+    ss.update();
+    g_millis = 30066; ss.update(); ss.update(); CHECK(cntA == 2);
+    g_millis = 30165; ss.update(); CHECK(cntA == 2);
+    g_millis = 30166; ss.update(); ss.update(); CHECK(cntA == 3);
+
+    CHECK(!ss.startPlayback(0.0f));                  // speeds that cannot play
+    CHECK(!ss.startPlayback(-1.0f));
+    CHECK(!ss.startPlayback(256.0f));
+    CHECK(!ss.startPlaybackScaled(0));
 #else
     SKIPPED("recording");
 #endif
@@ -1055,6 +1099,43 @@ static void test_peaks() {
     CHECK(out.buf.find("  peak 2") != std::string::npos);   // slots
 }
 
+static void test_remaining_calls() {
+    printf("calls no other test reaches (found by the coverage report)\n");
+    resetGlobals(); SignalSlot ss;
+    CHECK(ss.begin());
+    ss.connect(SIG_A, slotAArg); ss.connect(SIG_A, slotA);
+    CHECK(ss.disconnect(SIG_A, slotAArg));           // the variant for slots that take an Arg
+    CHECK(!ss.disconnect(SIG_A, slotAArg));
+    CHECK(!ss.disconnectCtx(SIG_A, ctxSlot, nullptr));
+    ss.emit(SIG_A, Arg::Int(3)); ss.update();
+    CHECK(cntA == 1 && lastArg == -999);             // only the plain slot was left
+#if SS_ENABLE_CONSTRAINTS
+    resetGlobals(); SignalSlot c; c.connect(SIG_A, slotA);
+    g_condOK = true;
+    c.setSignalConstraints(SIG_A, 100, condFn);      // throttle and condition in one call
+    c.emit(SIG_A); c.update();
+    g_millis = 50;  c.emit(SIG_A); c.update(); CHECK(cntA == 1);    // throttled
+    g_condOK = false;
+    g_millis = 200; c.emit(SIG_A); c.update(); CHECK(cntA == 1);    // condition false
+    g_condOK = true; c.emit(SIG_A); c.update(); CHECK(cntA == 2);
+#endif
+#if SS_ENABLE_DEPENDENCIES
+    resetGlobals(); SignalSlot d;
+    d.addEventDependency(SIG_B, SIG_A);
+    CHECK(!d.areDependenciesMet(SIG_B));
+    d.satisfyDependency(SIG_A);
+    CHECK(d.areDependenciesMet(SIG_B));
+    CHECK(d.areDependenciesMet(SIG_C));              // no dependencies at all: met
+#endif
+#if SS_ENABLE_RECORDING
+    resetGlobals(); SignalSlot r; r.connect(SIG_A, slotA);
+    r.startRecording(); r.emit(SIG_A); r.update(); r.stopRecording();
+    CHECK(r.getRecordingCount() == 1);
+    r.clearRecording();
+    CHECK(r.getRecordingCount() == 0 && !r.isRecording() && !r.startPlayback());
+#endif
+}
+
 void run_stress_tests();
 
 int main() {
@@ -1062,6 +1143,7 @@ int main() {
     test_payload_ctx_method_wildcard();
     test_invalid_ids_and_pool_limits();
     test_scheduler_reuse_and_handles();
+    test_handle_reuse();
     test_scheduler_full();
     test_millis_rollover();
     test_long_intervals();
@@ -1089,6 +1171,7 @@ int main() {
     test_enum_class();
     test_ms_until_next();
     test_peaks();
+    test_remaining_calls();
     run_stress_tests();
     printf("\n%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

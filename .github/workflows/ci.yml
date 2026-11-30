@@ -29,6 +29,10 @@ jobs:
       - name: Run host tests in every configuration
         run: bash test/matrix.sh
 
+      # Line coverage of the library by the host tests; fails below 97 %.
+      - name: Coverage
+        run: bash test/coverage.sh
+
       # Each example runs with simulated keys and pins and must print what it promises.
       - name: Run the examples on the host
         run: bash test/examples.sh

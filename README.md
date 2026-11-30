@@ -9,26 +9,26 @@ It also has ready-made rules for jobs people usually write by hand: ignore butto
 how often something can run, do something later or every few seconds, and "only allow B after A".
 
 It never uses `new` or `malloc`, and it fits on an Arduino Uno: with the default settings it
-takes 449 bytes of RAM, and from about 2.8 KB of flash for a small sketch to 5.3 KB when every
+takes 453 bytes of RAM, and from about 2.8 KB of flash for a small sketch to 5.3 KB when every
 default feature is in use.
 
 ## Status
 
-This is version 1.0.0, the first release.
+This is version 1.0.1. [CHANGELOG.md](CHANGELOG.md) lists what changed.
 
 - Every change is compiled for Arduino Uno, Mega 2560, Nano Every, ESP32, ESP8266 and Raspberry
   Pi Pico.
 - The tests run on a computer in 19 different settings, with memory error checking turned on.
-  With every default feature on that is 337 checks, including a randomized stress test. Each
-  example is also run there, with simulated key presses and button presses.
-- On real hardware it has passed all 11 SelfTest checks on an Arduino Uno and on a classic ESP32
+  With every default feature on that is 367 checks, including a randomized stress test, and they
+  run 99.8 % of the library's lines. Each example is also run there, with simulated key presses
+  and button presses.
+- On real hardware, version 1.0.0 passed all 11 SelfTest checks on an Arduino Uno and on a classic ESP32
   (an ESP32-S board). In the interrupt test, interrupts arrived while the main loop sent events
   into the same queue (2,942 and 41,892 on the Uno, 6,000 and 159,712 on the ESP32), and every
-  event was delivered once, in order. It has not been run on a Mega, Nano Every, ESP8266 or
-  Pico yet. SelfTest checks it on your board in about 10 seconds (see
+  event was delivered once, in order. The second-core test added in 1.0.1 has not run on a
+  board yet, and nothing has run on a Mega, Nano Every, ESP8266 or Pico. SelfTest checks it on
+  your board in about 10 seconds (see
   [Check it on your board](#check-it-on-your-board)).
-
-What each version contains is listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Install
 
@@ -460,7 +460,9 @@ and debounce. For the interrupt test, connect one jumper wire between these two 
 The first pin then makes a fast on/off signal (PWM) by itself, so interrupts arrive at random
 moments while the main loop is busy with SignalSlot. The test checks that no event is lost, doubled
 or delivered out of order. If you use other pins, change `PWM_PIN` and `IRQ_PIN` at the top of the
-sketch. If a check fails, please report the output together with the name of your board.
+sketch. On boards with two cores (ESP32, Raspberry Pi Pico) a last test needs no wire: the other
+core sends 20,000 events while the main loop uses SignalSlot, and the same checks apply. If a
+check fails, please report the output together with the name of your board.
 
 Board makers print pin names differently: GPIO 18 can appear as 18, D18, IO18, P18 or G18.
 
@@ -520,8 +522,8 @@ SignalSlot picks its sizes from the board, so most sketches need no settings at 
 
 | Preset | Chosen for | Signals | Slots | Queue | Schedules | Watchdogs | Inputs | RAM | Flash |
 |---|---|---|---|---|---|---|---|---|---|
-| TINY | AVR with up to 2.5 KB RAM: Uno, Nano, Pro Mini, Leonardo, ATtiny | 8 | 12 | 6 | 4 | 2 | 2 | 449 B | 5.3 KB |
-| SMALL | AVR with up to 8 KB RAM: Mega 2560, Nano Every | 16 | 32 | 16 | 8 | 4 | 4 | 1,339 B | 6.9 KB |
+| TINY | AVR with up to 2.5 KB RAM: Uno, Nano, Pro Mini, Leonardo, ATtiny | 8 | 12 | 6 | 4 | 2 | 2 | 453 B | 5.3 KB |
+| SMALL | AVR with up to 8 KB RAM: Mega 2560, Nano Every | 16 | 32 | 16 | 8 | 4 | 4 | 1,345 B | 6.5 KB |
 | LARGE | ESP32, ESP8266, Pico and other 32-bit boards, bigger AVR | 32 | 64 | 32 | 16 | 8 | 8 | 3,760 B on Cortex-M | not measured |
 
 RAM is the size of the `SignalSlot` object. Flash is for a small test program that uses every
@@ -539,7 +541,7 @@ three, and the 8-byte payload is off in all three. On the Uno, each feature cost
 | Priorities | 12 B | yes |
 | Debounce | 37 B | yes |
 | Dependencies | 57 B | yes |
-| Schedules | 61 B | yes |
+| Schedules | 65 B | yes |
 | Throttle and condition | 80 B | yes |
 | Watchdogs | 25 B | yes |
 | Buttons and watched pins | 36 B | yes |
@@ -550,7 +552,7 @@ three, and the 8-byte payload is off in all three. On the Uno, each feature cost
 | Hooks | 4 B | no |
 | 8-byte payload | 52 B | no |
 
-With every feature but the 8-byte payload turned on, an Uno uses 622 B. On a chip with 1 KB of RAM or less (ATtiny85,
+With every feature but the 8-byte payload turned on, an Uno uses 624 B. On a chip with 1 KB of RAM or less (ATtiny85,
 ATmega8), even TINY takes a large share, so turn off what you do not need.
 
 ### Finding the right sizes
@@ -617,9 +619,9 @@ detects this and stops the build with a link error naming `SignalSlot_settings_d
 - A slot cannot be stopped from outside. A slot that waits holds up every other event.
 - All signals share one set of slots: `SS_MAX_SLOTS` in total, not per signal.
 - The number of signals is fixed when you compile (`SS_MAX_SIGNALS`, at most 250).
-- Only `emitFromISR()` is safe inside an interrupt. On ESP32 it is also safe from other tasks and
-  the other core. On RP2040 it is not safe from the second core, so use SignalSlot from one core.
-  Everything else must be called from one place, normally `setup()`, `loop()` and your slots.
+- Only `emitFromISR()` is safe inside an interrupt. On ESP32 and on the Raspberry Pi Pico
+  (RP2040, RP2350) it is also safe from the other core, and on ESP32 from other tasks. Everything
+  else must be called from one place, normally `setup()`, `loop()` and your slots.
 - Recording keeps up to 24 events on SMALL and 64 on LARGE.
 - Buttons and watched pins are read in `update()`, so a `loop()` that blocks for long misses short
   presses. `addButton()` expects a button wired to GND.
@@ -642,7 +644,7 @@ detects this and stops the build with a link error naming `SignalSlot_settings_d
 | Chains | `addChain` |
 | Watchdogs | `addWatchdog`, `armWatchdog`, `disarmWatchdog`, `isWatchdogArmed` |
 | Inputs | `addButton`, `watchPin`, `setButtonTiming` |
-| Recording | `startRecording`, `stopRecording`, `clearRecording`, `getRecordingCount`, `isRecording`, `startPlayback`, `stopPlayback`, `isPlaying` |
+| Recording | `startRecording`, `stopRecording`, `clearRecording`, `getRecordingCount`, `isRecording`, `startPlayback`, `startPlaybackScaled`, `stopPlayback`, `isPlaying` |
 | Hooks | `setBeforeHook` (can change the value or block the event), `setAfterHook` |
 | Checks | `setDiagnosticsCallback`, `setNameResolver`, `queuedEvents`, `droppedEvents`, `peakQueued`, `peakSlots`, `peakScheduled`, `resetPeaks`, `printSystemState`, `getFreeRAM`, `setSlowSlotThreshold`, `wasSlowSlotDetected`, `getLastSlowSlot`, `enablePerformanceMonitoring`, `getStats` |
 | Other | `begin` (does nothing, there for habit), `reset` |
@@ -655,6 +657,8 @@ Every function is described in `src/SignalSlot.h`. The examples are listed under
 - `make -C test` builds and runs the tests on your computer with AddressSanitizer and UBSan.
 - `bash test/matrix.sh` runs them once per preset and once with each feature turned off, and
   checks that a sketch built with different settings than the library fails to link.
+- `bash test/coverage.sh` shows how much of `src/SignalSlot.cpp` the tests run (99.8 %) and lists
+  every line they do not; it fails below 97 %.
 - `bash test/examples.sh` runs every example on your computer with simulated keys and pins, and
   checks that each prints what its comment says.
 - `bash test/avr/measure.sh <mcu> <label> [-D...]` measures RAM and flash with avr-gcc.

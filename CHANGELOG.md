@@ -3,6 +3,20 @@
 Versions follow semantic versioning: a change that can break a working sketch raises the first
 number, new features raise the second, fixes raise the third.
 
+## 1.0.1
+
+Fixes and a smaller build. Sketches written for 1.0.0 work unchanged.
+
+- A schedule handle could match a new schedule after 256 reuses of the same entry, so `cancel()`
+  with an old handle stopped the wrong one. Handles now repeat only after 16,384 reuses on an Uno
+  and 4,096 on 32-bit boards. This costs 1 byte of RAM per schedule entry on AVR.
+- `emitFromISR()` is now safe from the second core of the Raspberry Pi Pico (RP2040, RP2350),
+  through a hardware spinlock. SelfTest gains a test for the second core on ESP32 and Pico.
+- Playback speed is kept in 1/256 steps instead of a `float`, which takes 488 bytes off the flash
+  of an AVR sketch that uses recording. `startPlaybackScaled()` takes the speed in those steps.
+- Tests for five calls that had none, found by a coverage report that now runs in CI and shows
+  99.8 % of the library's lines being run by the tests.
+
 ## 1.0.0
 
 First release.

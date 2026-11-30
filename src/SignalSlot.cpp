@@ -8,6 +8,14 @@
 // ---------------------------------------------------------------
 // Portable critical section (used ONLY around the event queue)
 // ---------------------------------------------------------------
+// The Raspberry Pi Pico core ships the pico-sdk; its hardware spinlocks can keep
+// the second core out of the queue, which masking interrupts alone cannot.
+#if defined(ARDUINO_ARCH_RP2040) && defined(__has_include)
+  #if __has_include(<hardware/sync.h>)
+    #define SS_RP2040_SPINLOCK 1
+  #endif
+#endif
+
 #if defined(__AVR__)                    // classic AVR and megaAVR (Nano Every) alike
   #include <avr/io.h>
   #include <avr/interrupt.h>
@@ -21,9 +29,20 @@
   #define SS_CRIT_VAR   uint8_t ssDummy_ = 0; (void)ssDummy_
   #define SS_ENTER()    portENTER_CRITICAL_SAFE(&ssMux_)
   #define SS_EXIT()     portEXIT_CRITICAL_SAFE(&ssMux_)
+#elif defined(SS_RP2040_SPINLOCK)
+  // RP2040 / RP2350: either core may emit. Taking the hardware spinlock keeps the
+  // other core out and masks interrupts on this one; the saved state goes back on
+  // release, so this is also correct inside an ISR. A striped lock may be shared
+  // with the SDK, which is safe: it is held only for a few instructions here and
+  // never taken twice by the same code.
+  #include <hardware/sync.h>
+  #define SS_SPINLOCK   spin_lock_instance(PICO_SPINLOCK_ID_STRIPED_FIRST)
+  #define SS_CRIT_VAR   uint32_t ssIrq_
+  #define SS_ENTER()    do { ssIrq_ = spin_lock_blocking(SS_SPINLOCK); } while (0)
+  #define SS_EXIT()     spin_unlock(SS_SPINLOCK, ssIrq_)
 #elif defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_7M__) || defined(__ARM_ARCH_7EM__) || \
       defined(__ARM_ARCH_8M_MAIN__) || defined(__ARM_ARCH_8M_BASE__)
-  // Cortex-M (RP2040, SAMD, STM32, nRF...): save/restore PRIMASK, so this is also
+  // Other Cortex-M (SAMD, STM32, nRF...): save/restore PRIMASK, so this is also
   // correct when called from inside an ISR (plain interrupts() would re-enable them)
   #define SS_CRIT_VAR   uint32_t ssPrimask_
   #define SS_ENTER()    do { __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(ssPrimask_) :: "memory"); } while (0)
@@ -404,7 +423,7 @@ uint32_t SignalSlot::msUntilNext() const {
 #endif
 #if SS_ENABLE_RECORDING
     if (playing && playIdx < recCount) {          // same timeline as servicePlayback()
-        uint32_t target  = (uint32_t)((float)rec[playIdx].t / playSpeed);
+        uint32_t target  = playbackTime(rec[playIdx].t);
         uint32_t elapsed = now - playStart;
         uint32_t w = target > elapsed ? target - elapsed : 0;
         if (w < next) next = w;
@@ -679,6 +698,30 @@ bool SignalSlot::areDependenciesMet(SignalRef id) {
 // Scheduler
 // ---------------------------------------------------------------
 #if SS_ENABLE_SCHEDULING
+// A handle is the entry's index in its low bits and, in every bit the index does
+// not need, a generation that changes each time the entry is reused. An old
+// handle only matches a new schedule after that many reuses of the same entry:
+// 16384 with the 4 entries of TINY, 4096 with LARGE's 16.
+#if SS_MAX_SCHEDULED <= 2
+  #define SS_SCHED_INDEX_BITS 1
+#elif SS_MAX_SCHEDULED <= 4
+  #define SS_SCHED_INDEX_BITS 2
+#elif SS_MAX_SCHEDULED <= 8
+  #define SS_SCHED_INDEX_BITS 3
+#elif SS_MAX_SCHEDULED <= 16
+  #define SS_SCHED_INDEX_BITS 4
+#elif SS_MAX_SCHEDULED <= 32
+  #define SS_SCHED_INDEX_BITS 5
+#elif SS_MAX_SCHEDULED <= 64
+  #define SS_SCHED_INDEX_BITS 6
+#elif SS_MAX_SCHEDULED <= 128
+  #define SS_SCHED_INDEX_BITS 7
+#else
+  #define SS_SCHED_INDEX_BITS 8
+#endif
+static const uint16_t SS_SCHED_INDEX_MASK = (uint16_t)((1u << SS_SCHED_INDEX_BITS) - 1);
+static const uint16_t SS_SCHED_GEN_MASK   = (uint16_t)((1u << (16 - SS_SCHED_INDEX_BITS)) - 1);
+
 SchedHandle SignalSlot::schedule(SignalRef id, uint32_t delayMs, Arg arg, bool repeat, uint32_t intervalMs) {
     if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return SS_INVALID_HANDLE; }
     for (uint8_t i = 0; i < SS_MAX_SCHEDULED; i++) {
@@ -688,11 +731,15 @@ SchedHandle SignalSlot::schedule(SignalRef id, uint32_t delayMs, Arg arg, bool r
             s.arg = arg;
             s.interval = intervalMs;
             s.sig = id;
-            s.gen++;
             s.flags = SCHED_ACTIVE | ((repeat && intervalMs) ? SCHED_REPEAT : 0);
             uint8_t active = activeScheduled();
             if (active > schedPeak) schedPeak = active;
-            return (SchedHandle)(((SchedHandle)s.gen << 8) | i);
+            SchedHandle h;
+            do {                                          // SS_INVALID_HANDLE is never handed out
+                s.gen = (uint16_t)((s.gen + 1u) & SS_SCHED_GEN_MASK);
+                h = (SchedHandle)((s.gen << SS_SCHED_INDEX_BITS) | i);
+            } while (h == SS_INVALID_HANDLE);
+            return h;
         }
     }
     diag(SS_DIAG_SCHED_FULL, id, 0);
@@ -707,7 +754,8 @@ uint8_t SignalSlot::activeScheduled() const {
 
 bool SignalSlot::cancel(SchedHandle h) {
     if (h == SS_INVALID_HANDLE) return false;
-    uint8_t idx = (uint8_t)(h & 0xFF), gen = (uint8_t)(h >> 8);
+    uint8_t  idx = (uint8_t)(h & SS_SCHED_INDEX_MASK);
+    uint16_t gen = (uint16_t)(h >> SS_SCHED_INDEX_BITS);
     if (idx >= SS_MAX_SCHEDULED) return false;
     if (!(sched[idx].flags & SCHED_ACTIVE) || sched[idx].gen != gen) return false;   // stale handle
     sched[idx].flags = 0;
@@ -793,20 +841,27 @@ void SignalSlot::recordEvent(SignalId id, const Arg& arg, uint32_t now) {
     recCount++;
 }
 
-bool SignalSlot::startPlayback(float speed) {
-    if (recCount == 0 || speed <= 0.0f) return false;
+bool SignalSlot::startPlaybackScaled(uint16_t speedX256) {
+    if (recCount == 0 || speedX256 == 0) return false;
     recording = false;
     playing = true;
     playIdx = 0;
-    playSpeed = speed;
+    playSpeedX256 = speedX256;
     playStart = SS_MILLIS();
     return true;
+}
+
+// When a recorded time comes up in playback: recordedMs * 256 / speed, split so
+// that every step stays within 32 bits and no floating point is needed.
+uint32_t SignalSlot::playbackTime(uint32_t recordedMs) const {
+    uint32_t s = playSpeedX256;
+    return (recordedMs / s) * 256u + ((recordedMs % s) * 256u) / s;
 }
 void SignalSlot::stopPlayback() { playing = false; }
 
 void SignalSlot::servicePlayback(uint32_t now) {
     while (playing && playIdx < recCount) {
-        uint32_t target = (uint32_t)((float)rec[playIdx].t / playSpeed);
+        uint32_t target = playbackTime(rec[playIdx].t);
         if ((uint32_t)(now - playStart) < target) break;
         if (!enqueue(rec[playIdx].sig, rec[playIdx].arg, 0)) break;     // retry next update
         playIdx++;

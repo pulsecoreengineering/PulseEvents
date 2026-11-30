@@ -3,6 +3,38 @@
 Versions follow semantic versioning: a change that can break a working sketch raises the first
 number, new features raise the second, fixes raise the third.
 
+## 1.1.0
+
+New inputs, shorter timer calls, a trace, and a record of when each signal last fired. Sketches
+written for 1.0 work unchanged.
+
+- `watchAnalog()` emits one signal when an analog reading rises above a level and another when it
+  falls below a lower one, with the gap between them keeping a wobbling reading from firing over
+  and over. `trackAnalog()` sends the reading each time it moves by a set amount. Analog pins are
+  read every 10 ms and averaged.
+- `addEncoder()` reads a rotary encoder and emits +1 or -1 per click. A missed step or a bouncing
+  contact does not shift later clicks.
+- `addRepeatButton()` fires on the press and again while the button is held, with
+  `setRepeatTiming()` for the two times. `setPressedLevel(pin, HIGH)` handles buttons and modules
+  that read HIGH when pressed, and switches on the pin's pull-down where the board has one.
+- `onKey(Serial, 'r', SIG_REPORT)` turns a key typed in the Serial Monitor into a signal.
+- `every(ms, sig)` and `after(ms, sig)` are short forms of `schedule()`.
+- `traceTo(Serial)` prints a line for every event, with the rule that blocked it if one did.
+  Switch: `SS_ENABLE_TRACE`.
+- `msSince()` and `lastValue()` tell when a signal last fired and with what value.
+  `setChangesOnly()` drops an event that carries the same value as the last one. Switch:
+  `SS_ENABLE_LAST_FIRED`. The throttle shares this record instead of keeping its own times.
+- New size `SS_MAX_KEYS` (4, 8 or 16). TINY now has room for 3 inputs instead of 2.
+- On chips with 1 KB of RAM or less (ATtiny85, ATtiny84, ATmega8), TINY uses smaller pools and
+  no last-fired record: 350 B instead of 453 B in 1.0.1.
+- Diagnostic code 4 now also covers values out of range, such as `watchAnalog()` levels the wrong
+  way round.
+- RAM with the default settings: 522 B on an Uno (453 B in 1.0.1), 1,436 B on a Mega (1,345 B),
+  3,960 B on 32-bit boards (3,760 B).
+- New examples Analog, Encoder and Sensor. Blink uses `every()` and `after()`, and Diagnostics
+  reads its keys with `onKey()` and can turn the trace on.
+- 532 checks in 21 settings combinations, 99.7 % of the library's lines run by the tests.
+
 ## 1.0.1
 
 Fixes and a smaller build. Sketches written for 1.0.0 work unchanged.

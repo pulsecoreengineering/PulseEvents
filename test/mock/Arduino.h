@@ -12,6 +12,8 @@ inline uint32_t millis()  { return g_millis; }
 inline uint32_t micros()  { static uint32_t extra = 0; extra += g_micros_step; return g_millis * 1000u + extra; }
 inline void noInterrupts() {}
 inline void interrupts()   {}
+inline void yield() {}
+inline void delay(unsigned long ms) { g_millis += (uint32_t)ms; }   // time passes at once
 
 #define HIGH 1
 #define LOW 0
@@ -22,9 +24,18 @@ extern uint8_t g_pinLevel[64];  // tests set pin levels by hand
 extern uint8_t g_pinMode[64];
 inline int  digitalRead(uint8_t p)        { return g_pinLevel[p & 63]; }
 inline void pinMode(uint8_t p, uint8_t m) { g_pinMode[p & 63] = m; }
+inline void digitalWrite(uint8_t p, uint8_t v) { g_pinLevel[p & 63] = v; }
+#define LED_BUILTIN 13
 
 #define F(x) (reinterpret_cast<const __FlashStringHelper*>(x))
 #define PROGMEM
 
-struct MockSerial : public Print {};
+struct MockSerial : public Print {               // examples can be "typed into"
+    std::string in;
+    void begin(unsigned long) {}
+    void flush() {}
+    int  available() { return (int)in.size(); }
+    int  read() { if (in.empty()) return -1; int c = (unsigned char)in[0]; in.erase(0, 1); return c; }
+    explicit operator bool() const { return true; }
+};
 extern MockSerial Serial;

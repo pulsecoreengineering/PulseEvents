@@ -15,6 +15,10 @@ jobs:
       - name: Run host tests in every configuration
         run: bash test/matrix.sh
 
+      # Each example runs with simulated keys and pins and must print what it promises.
+      - name: Run the examples on the host
+        run: bash test/examples.sh
+
       - name: Install avr-gcc
         run: |
           sudo apt-get update

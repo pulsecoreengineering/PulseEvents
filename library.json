@@ -1,6 +1,6 @@
 {
   "name": "SignalSlot",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "React to buttons, timers and sensors with named events and ready-made rules: debounce, throttle, schedules, dependencies and watchdogs. No heap, no STL, interrupt-safe emit.",
   "keywords": "event, signal, slot, scheduler, debounce, button, watchdog, embedded, isr",
   "repository": {

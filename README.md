@@ -9,26 +9,26 @@ It also has ready-made rules for jobs people usually write by hand: ignore butto
 how often something can run, do something later or every few seconds, and "only allow B after A".
 
 It never uses `new` or `malloc`, and it fits on an Arduino Uno: with the default settings it
-takes 449 bytes of RAM, and from about 2.8 KB of flash for a small sketch to 5.3 KB when every
+takes 453 bytes of RAM, and from about 2.8 KB of flash for a small sketch to 5.3 KB when every
 default feature is in use.
 
 ## Status
 
-This is version 1.0.0, the first release.
+This is version 1.0.1. [CHANGELOG.md](CHANGELOG.md) lists what changed.
 
 - Every change is compiled for Arduino Uno, Mega 2560, Nano Every, ESP32, ESP8266 and Raspberry
   Pi Pico.
 - The tests run on a computer in 19 different settings, with memory error checking turned on.
-  With every default feature on that is 337 checks, including a randomized stress test. Each
-  example is also run there, with simulated key presses and button presses.
-- On real hardware it has passed all 11 SelfTest checks on an Arduino Uno and on a classic ESP32
+  With every default feature on that is 367 checks, including a randomized stress test, and they
+  run 99.8 % of the library's lines. Each example is also run there, with simulated key presses
+  and button presses.
+- On real hardware, version 1.0.0 passed all 11 SelfTest checks on an Arduino Uno and on a classic ESP32
   (an ESP32-S board). In the interrupt test, interrupts arrived while the main loop sent events
   into the same queue (2,942 and 41,892 on the Uno, 6,000 and 159,712 on the ESP32), and every
-  event was delivered once, in order. It has not been run on a Mega, Nano Every, ESP8266 or
-  Pico yet. SelfTest checks it on your board in about 10 seconds (see
+  event was delivered once, in order. The second-core test added in 1.0.1 has not run on a
+  board yet, and nothing has run on a Mega, Nano Every, ESP8266 or Pico. SelfTest checks it on
+  your board in about 10 seconds (see
   [Check it on your board](#check-it-on-your-board)).
-
-What each version contains is listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Install
 
@@ -522,8 +522,8 @@ SignalSlot picks its sizes from the board, so most sketches need no settings at 
 
 | Preset | Chosen for | Signals | Slots | Queue | Schedules | Watchdogs | Inputs | RAM | Flash |
 |---|---|---|---|---|---|---|---|---|---|
-| TINY | AVR with up to 2.5 KB RAM: Uno, Nano, Pro Mini, Leonardo, ATtiny | 8 | 12 | 6 | 4 | 2 | 2 | 449 B | 5.3 KB |
-| SMALL | AVR with up to 8 KB RAM: Mega 2560, Nano Every | 16 | 32 | 16 | 8 | 4 | 4 | 1,339 B | 6.9 KB |
+| TINY | AVR with up to 2.5 KB RAM: Uno, Nano, Pro Mini, Leonardo, ATtiny | 8 | 12 | 6 | 4 | 2 | 2 | 453 B | 5.3 KB |
+| SMALL | AVR with up to 8 KB RAM: Mega 2560, Nano Every | 16 | 32 | 16 | 8 | 4 | 4 | 1,345 B | 6.5 KB |
 | LARGE | ESP32, ESP8266, Pico and other 32-bit boards, bigger AVR | 32 | 64 | 32 | 16 | 8 | 8 | 3,760 B on Cortex-M | not measured |
 
 RAM is the size of the `SignalSlot` object. Flash is for a small test program that uses every
@@ -541,7 +541,7 @@ three, and the 8-byte payload is off in all three. On the Uno, each feature cost
 | Priorities | 12 B | yes |
 | Debounce | 37 B | yes |
 | Dependencies | 57 B | yes |
-| Schedules | 61 B | yes |
+| Schedules | 65 B | yes |
 | Throttle and condition | 80 B | yes |
 | Watchdogs | 25 B | yes |
 | Buttons and watched pins | 36 B | yes |
@@ -552,7 +552,7 @@ three, and the 8-byte payload is off in all three. On the Uno, each feature cost
 | Hooks | 4 B | no |
 | 8-byte payload | 52 B | no |
 
-With every feature but the 8-byte payload turned on, an Uno uses 622 B. On a chip with 1 KB of RAM or less (ATtiny85,
+With every feature but the 8-byte payload turned on, an Uno uses 624 B. On a chip with 1 KB of RAM or less (ATtiny85,
 ATmega8), even TINY takes a large share, so turn off what you do not need.
 
 ### Finding the right sizes
@@ -644,7 +644,7 @@ detects this and stops the build with a link error naming `SignalSlot_settings_d
 | Chains | `addChain` |
 | Watchdogs | `addWatchdog`, `armWatchdog`, `disarmWatchdog`, `isWatchdogArmed` |
 | Inputs | `addButton`, `watchPin`, `setButtonTiming` |
-| Recording | `startRecording`, `stopRecording`, `clearRecording`, `getRecordingCount`, `isRecording`, `startPlayback`, `stopPlayback`, `isPlaying` |
+| Recording | `startRecording`, `stopRecording`, `clearRecording`, `getRecordingCount`, `isRecording`, `startPlayback`, `startPlaybackScaled`, `stopPlayback`, `isPlaying` |
 | Hooks | `setBeforeHook` (can change the value or block the event), `setAfterHook` |
 | Checks | `setDiagnosticsCallback`, `setNameResolver`, `queuedEvents`, `droppedEvents`, `peakQueued`, `peakSlots`, `peakScheduled`, `resetPeaks`, `printSystemState`, `getFreeRAM`, `setSlowSlotThreshold`, `wasSlowSlotDetected`, `getLastSlowSlot`, `enablePerformanceMonitoring`, `getStats` |
 | Other | `begin` (does nothing, there for habit), `reset` |

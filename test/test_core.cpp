@@ -562,6 +562,28 @@ static void test_recording_playback() {
     cntA = 0; g_millis = 9000;
     ss.startPlayback(2.0f);
     g_millis = 9125; ss.update(); ss.update(); CHECK(cntA == 3);
+
+    // half speed in 1/256 steps: the gaps of 100 and 250 ms become 200 and 500 ms
+    cntA = 0; g_millis = 20000;
+    CHECK(ss.startPlaybackScaled(128));
+    ss.update();
+    g_millis = 20199; ss.update(); CHECK(cntA == 1);
+    g_millis = 20200; ss.update(); ss.update(); CHECK(cntA == 2);
+    g_millis = 20499; ss.update(); CHECK(cntA == 2);
+    g_millis = 20500; ss.update(); ss.update(); CHECK(cntA == 3);
+
+    // 1.5x: 100 and 250 ms become 66 and 166 ms (rounded down, as before)
+    cntA = 0; g_millis = 30000;
+    CHECK(ss.startPlayback(1.5f));
+    ss.update();
+    g_millis = 30066; ss.update(); ss.update(); CHECK(cntA == 2);
+    g_millis = 30165; ss.update(); CHECK(cntA == 2);
+    g_millis = 30166; ss.update(); ss.update(); CHECK(cntA == 3);
+
+    CHECK(!ss.startPlayback(0.0f));                  // speeds that cannot play
+    CHECK(!ss.startPlayback(-1.0f));
+    CHECK(!ss.startPlayback(256.0f));
+    CHECK(!ss.startPlaybackScaled(0));
 #else
     SKIPPED("recording");
 #endif

@@ -245,7 +245,14 @@ public:
     uint8_t getRecordingCount() const { return recCount; }
     bool    isRecording() const { return recording; }
     // Non-blocking: update() replays the recording on its original timeline.
-    bool    startPlayback(float speed = 1.0f);
+    // speed 2.0 plays twice as fast, 0.5 at half speed. Written as a number in the
+    // sketch, the speed is turned into 1/256 steps when compiling, so playback
+    // needs no floating-point code. Speeds from 1/256 to just under 256.
+    bool    startPlayback(float speed = 1.0f) {
+        return speed > 0.0f && speed < 256.0f && startPlaybackScaled((uint16_t)(speed * 256.0f + 0.5f));
+    }
+    // The same in 1/256 steps: 256 is normal speed, 512 double, 128 half.
+    bool    startPlaybackScaled(uint16_t speedX256);
     void    stopPlayback();
     bool    isPlaying() const { return playing; }
 #endif
@@ -439,7 +446,7 @@ private:
     uint8_t  playIdx {};
     uint32_t recStart {};
     uint32_t playStart {};
-    float    playSpeed {};
+    uint16_t playSpeedX256 {};              // 256 = normal speed
 #endif
 #if SS_ENABLE_WATCHDOGS
     Watchdog dogs[SS_MAX_WATCHDOGS] {};
@@ -505,6 +512,7 @@ private:
 #if SS_ENABLE_RECORDING
     void recordEvent(SignalId id, const Arg& arg, uint32_t now);
     void servicePlayback(uint32_t now);
+    uint32_t playbackTime(uint32_t recordedMs) const;
 #endif
 #if SS_ENABLE_INPUTS
     bool addInput(uint8_t pin, uint8_t flags, SignalId a, SignalId b, SignalId c);

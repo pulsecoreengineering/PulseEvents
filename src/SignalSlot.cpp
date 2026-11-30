@@ -423,7 +423,7 @@ uint32_t SignalSlot::msUntilNext() const {
 #endif
 #if SS_ENABLE_RECORDING
     if (playing && playIdx < recCount) {          // same timeline as servicePlayback()
-        uint32_t target  = (uint32_t)((float)rec[playIdx].t / playSpeed);
+        uint32_t target  = playbackTime(rec[playIdx].t);
         uint32_t elapsed = now - playStart;
         uint32_t w = target > elapsed ? target - elapsed : 0;
         if (w < next) next = w;
@@ -841,20 +841,27 @@ void SignalSlot::recordEvent(SignalId id, const Arg& arg, uint32_t now) {
     recCount++;
 }
 
-bool SignalSlot::startPlayback(float speed) {
-    if (recCount == 0 || speed <= 0.0f) return false;
+bool SignalSlot::startPlaybackScaled(uint16_t speedX256) {
+    if (recCount == 0 || speedX256 == 0) return false;
     recording = false;
     playing = true;
     playIdx = 0;
-    playSpeed = speed;
+    playSpeedX256 = speedX256;
     playStart = SS_MILLIS();
     return true;
+}
+
+// When a recorded time comes up in playback: recordedMs * 256 / speed, split so
+// that every step stays within 32 bits and no floating point is needed.
+uint32_t SignalSlot::playbackTime(uint32_t recordedMs) const {
+    uint32_t s = playSpeedX256;
+    return (recordedMs / s) * 256u + ((recordedMs % s) * 256u) / s;
 }
 void SignalSlot::stopPlayback() { playing = false; }
 
 void SignalSlot::servicePlayback(uint32_t now) {
     while (playing && playIdx < recCount) {
-        uint32_t target = (uint32_t)((float)rec[playIdx].t / playSpeed);
+        uint32_t target = playbackTime(rec[playIdx].t);
         if ((uint32_t)(now - playStart) < target) break;
         if (!enqueue(rec[playIdx].sig, rec[playIdx].arg, 0)) break;     // retry next update
         playIdx++;

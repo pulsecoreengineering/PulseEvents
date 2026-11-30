@@ -9,7 +9,11 @@ inline void noInterrupts() {}
 inline void interrupts() {}
 #define HIGH 1
 #define LOW 0
+#define INPUT 0
 #define INPUT_PULLUP 2
-int digitalRead(uint8_t); void pinMode(uint8_t, uint8_t);
-class HardwareSerial : public Print {};
+int digitalRead(uint8_t); int analogRead(uint8_t); void pinMode(uint8_t, uint8_t);
+class Stream : public Print {
+public: virtual int available() = 0; virtual int read() = 0; virtual int peek() = 0;
+};
+class HardwareSerial : public Stream {};
 extern HardwareSerial Serial;

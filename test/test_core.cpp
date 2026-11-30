@@ -8,6 +8,7 @@ uint32_t g_millis = 0;
 uint32_t g_micros_step = 0;
 uint8_t g_pinLevel[64];
 uint8_t g_pinMode[64];
+uint16_t g_analogLevel[64];
 MockSerial Serial;
 
 int g_fail = 0, g_checks = 0;
@@ -982,6 +983,385 @@ static void test_inputs() {
 #endif
 }
 
+#if SS_ENABLE_INPUTS
+static int highs, lows; static uint32_t lastReading;
+static void onHigh(Arg a) { highs++; lastReading = a.u; }
+static void onLow(Arg a)  { lows++;  lastReading = a.u; }
+static void resetAnalog() { highs = lows = 0; lastReading = 0; memset(g_analogLevel, 0, sizeof(g_analogLevel)); }
+#endif
+
+static void test_analog() {
+    printf("analog pins: two levels with a gap, an average, change tracking\n");
+#if SS_ENABLE_INPUTS
+    resetGlobals(); resetInputs(); resetAnalog();
+    SignalSlot ss; ss.connect(SIG_A, onHigh); ss.connect(SIG_B, onLow);
+    g_analogLevel[A0] = 750;                         // between the levels at the start
+    CHECK(ss.watchAnalog(A0, SIG_A, 800, SIG_B, 700));
+    advance(ss, 1000); CHECK(highs == 0 && lows == 0);
+    // Read every 10 ms; each reading moves the average 1/8 of the way: 768, 785, 799, 812
+    g_analogLevel[A0] = 900;
+    advance(ss, 30); CHECK(highs == 0);
+    advance(ss, 10); CHECK(highs == 1 && lastReading == 812);
+    advance(ss, 1000); CHECK(highs == 1);            // still above: no repeat
+    for (int i = 0; i < 50; i++) { g_analogLevel[A0] = (uint16_t)(i & 1 ? 790 : 810); advance(ss, 10); }
+    CHECK(highs == 1 && lows == 0);                  // wobbling around 800 fires nothing
+    g_analogLevel[A0] = 600; advance(ss, 300);
+    CHECK(lows == 1 && lastReading < 700 && highs == 1);
+    advance(ss, 500);                                // settled at 600
+    g_analogLevel[A0] = 1023; advance(ss, 10);       // one wild reading: 600 + 423 / 8 = 652
+    g_analogLevel[A0] = 600;  advance(ss, 300);
+    CHECK(highs == 1 && lows == 1);
+
+    // Already above at the start: told at the first reading
+    resetGlobals(); resetAnalog(); SignalSlot b; b.connect(SIG_A, onHigh); b.connect(SIG_B, onLow);
+    g_analogLevel[A1] = 900;
+    b.watchAnalog(A1, SIG_A, 800, SIG_B, 700);
+    advance(b, 9);  CHECK(highs == 0);
+    advance(b, 1);  CHECK(highs == 1 && lastReading == 900);
+
+    // No signal for the low side: falling below is still noted, so the next rise fires
+    resetGlobals(); resetAnalog(); SignalSlot c; c.connect(SIG_A, onHigh);
+    g_analogLevel[A2] = 100;
+    c.watchAnalog(A2, SIG_A, 800, SS_NONE, 700);
+    advance(c, 100); CHECK(highs == 0);
+    g_analogLevel[A2] = 1000; advance(c, 300); CHECK(highs == 1);
+    g_analogLevel[A2] = 100;  advance(c, 300); CHECK(highs == 1);
+    g_analogLevel[A2] = 1000; advance(c, 300); CHECK(highs == 2);
+
+    // Queue full when the level is crossed: tried again at the next reading
+    resetGlobals(); resetAnalog(); SignalSlot q; q.setDiagnosticsCallback(onDiag); q.connect(SIG_A, onHigh);
+    g_analogLevel[A3] = 900;
+    q.watchAnalog(A3, SIG_A, 800, SS_NONE, 700);
+    for (int i = 0; i < SS_QUEUE_SIZE; i++) q.emit(SIG_C);   // nobody listens to SIG_C
+    diagCodes.clear();
+    g_millis = 10; q.update();
+    CHECK(sawDiag(SS_DIAG_QUEUE_FULL) && highs == 0);
+    advance(q, 30);  CHECK(highs == 1);
+    advance(q, 200); CHECK(highs == 1);
+
+    // trackAnalog: the first reading, then each move of minChange or more
+    resetGlobals(); resetAnalog(); SignalSlot t; t.connect(SIG_A, onHigh);
+    g_analogLevel[A0] = 500;
+    CHECK(t.trackAnalog(A0, SIG_A, 20));
+    advance(t, 10); CHECK(highs == 1 && lastReading == 500);
+    g_analogLevel[A0] = 510; advance(t, 500); CHECK(highs == 1);   // moved by less than 20
+    g_analogLevel[A0] = 600; advance(t, 500);
+    CHECK(highs >= 3 && lastReading >= 580 && lastReading <= 600);
+    int sent = highs;
+    g_analogLevel[A0] = 400; advance(t, 500);
+    CHECK(highs > sent && lastReading >= 400 && lastReading <= 420);   // and down again
+    SignalSlot t0; t0.connect(SIG_B, onLow);         // minChange 0 counts as 1: every change
+    g_analogLevel[A1] = 100; t0.trackAnalog(A1, SIG_B, 0);
+    advance(t0, 10); g_analogLevel[A1] = 108; advance(t0, 10);
+    CHECK(lows == 2 && lastReading == 101);
+
+    // Pins and analog pins on one bus leave each other alone
+    resetGlobals(); resetInputs(); resetAnalog(); SignalSlot m;
+    m.connect(SIG_A, onHigh); m.connect(SIG_C, slotC);
+    g_analogLevel[3] = 1000;                         // a digital pin's analog value is never read
+    m.watchPin(3, SIG_C);
+    m.watchAnalog(A0, SIG_A, 800, SS_NONE, 700);
+    setPin(A0, LOW); advance(m, 100);                // an analog pin's digital level is never read
+    CHECK(cntC == 0 && highs == 0);
+    setPin(3, LOW); advance(m, 40);
+    CHECK(cntC == 1 && highs == 0);
+
+    // Limits
+    resetGlobals(); diagCodes.clear(); SignalSlot f; f.setDiagnosticsCallback(onDiag);
+    CHECK(!f.watchAnalog(A0, SIG_A, 700, SIG_B, 800));          // levels the wrong way round
+    CHECK(!f.watchAnalog(A0, SS_MAX_SIGNALS, 800, SIG_B, 700));
+    CHECK(!f.watchAnalog(A0, SIG_A, 800, SS_MAX_SIGNALS, 700));
+    CHECK(!f.trackAnalog(A0, SS_MAX_SIGNALS, 5));
+    CHECK(sawDiag(SS_DIAG_BAD_SIGNAL));
+    CHECK(f.msUntilNext() == SS_NO_DEADLINE);
+    CHECK(f.watchAnalog(A0, SIG_A, 800, SIG_B, 800));           // equal levels are allowed
+    for (int i = 1; i < SS_MAX_INPUTS; i++) CHECK(f.trackAnalog((uint8_t)(A0 + i), SIG_A, 5));
+    CHECK(!f.trackAnalog(A1, SIG_A, 5));
+    CHECK(sawDiag(SS_DIAG_POOL_FULL));
+    CHECK(f.msUntilNext() == SS_INPUT_POLL_MS);
+#else
+    SKIPPED("inputs");
+#endif
+}
+
+#if SS_ENABLE_INPUTS
+static int turns, turnSum;
+static void onTurn(Arg a) { turns++; turnSum += a.i; }
+static void encTo(SignalSlot& ss, uint8_t a, uint8_t b, int av, int bv) { setPin(a, av); setPin(b, bv); ss.update(); }
+// One click of an encoder resting with both pins HIGH. Forward: pin A changes first.
+static void clickForward(SignalSlot& ss, uint8_t a, uint8_t b) {
+    encTo(ss, a, b, 0, 1); encTo(ss, a, b, 0, 0); encTo(ss, a, b, 1, 0); encTo(ss, a, b, 1, 1);
+}
+static void clickBack(SignalSlot& ss, uint8_t a, uint8_t b) {
+    encTo(ss, a, b, 1, 0); encTo(ss, a, b, 0, 0); encTo(ss, a, b, 0, 1); encTo(ss, a, b, 1, 1);
+}
+#endif
+
+static void test_encoder() {
+    printf("rotary encoder: one event per click, direction in the value\n");
+#if SS_ENABLE_INPUTS
+    resetGlobals(); resetInputs(); turns = turnSum = 0;
+    SignalSlot e; e.connect(SIG_A, onTurn);
+    CHECK(e.addEncoder(20, 21, SIG_A));
+    CHECK(g_pinMode[20] == INPUT_PULLUP && g_pinMode[21] == INPUT_PULLUP);
+    for (int i = 0; i < 3; i++) clickForward(e, 20, 21);
+    CHECK(turns == 3 && turnSum == 3);
+    clickBack(e, 20, 21); clickBack(e, 20, 21);
+    CHECK(turns == 5 && turnSum == 1);
+    encTo(e, 20, 21, 0, 1); encTo(e, 20, 21, 1, 1);           // half a click and back
+    CHECK(turns == 5);
+    encTo(e, 20, 21, 0, 1); encTo(e, 20, 21, 1, 1); encTo(e, 20, 21, 0, 1);   // a bouncing contact
+    encTo(e, 20, 21, 0, 0); encTo(e, 20, 21, 1, 0); encTo(e, 20, 21, 1, 1);
+    CHECK(turns == 6 && turnSum == 2);
+    encTo(e, 20, 21, 0, 1); encTo(e, 20, 21, 1, 0); encTo(e, 20, 21, 1, 1);   // a step missed (00)
+    CHECK(turns == 7 && turnSum == 3);
+    e.update(); CHECK(turns == 7);                   // no change: nothing
+
+    // 2 changes per click: both rest positions count
+    resetGlobals(); resetInputs(); turns = turnSum = 0;
+    SignalSlot h; h.connect(SIG_B, onTurn);
+    CHECK(h.addEncoder(22, 23, SIG_B, 2));
+    clickForward(h, 22, 23);
+    CHECK(turns == 2 && turnSum == 2);
+    // 1 change per click: every change counts
+    SignalSlot o; o.connect(SIG_C, onTurn);
+    CHECK(o.addEncoder(24, 25, SIG_C, 1));
+    clickBack(o, 24, 25);
+    CHECK(turns == 6 && turnSum == -2);
+
+    // Limits; a full queue drops the click and says so
+    resetGlobals(); resetInputs(); diagCodes.clear(); turns = 0;
+    SignalSlot f; f.setDiagnosticsCallback(onDiag); f.connect(SIG_A, onTurn);
+    CHECK(!f.addEncoder(20, 21, SIG_A, 3));
+    CHECK(!f.addEncoder(20, 21, SIG_A, 0));
+    CHECK(!f.addEncoder(20, 21, SS_MAX_SIGNALS));
+    CHECK(sawDiag(SS_DIAG_BAD_SIGNAL));
+    CHECK(f.addEncoder(20, 21, SIG_A));
+    for (int i = 0; i < SS_QUEUE_SIZE; i++) f.emit(SIG_C);
+    encTo(f, 20, 21, 0, 1); encTo(f, 20, 21, 0, 0); encTo(f, 20, 21, 1, 0);
+    for (int i = 0; i < SS_QUEUE_SIZE; i++) f.emit(SIG_C);
+    diagCodes.clear();
+    encTo(f, 20, 21, 1, 1);
+    CHECK(sawDiag(SS_DIAG_QUEUE_FULL));
+    for (int i = 1; i < SS_MAX_INPUTS; i++) CHECK(f.watchPin((uint8_t)(30 + i), SIG_B));
+    CHECK(!f.addEncoder(26, 27, SIG_A));
+    CHECK(sawDiag(SS_DIAG_POOL_FULL));
+#else
+    SKIPPED("inputs");
+#endif
+}
+
+static void test_repeat_and_pressed_high() {
+    printf("repeat buttons, and buttons that read HIGH when pressed\n");
+#if SS_ENABLE_INPUTS
+    resetGlobals(); resetInputs();
+    SignalSlot r; r.connect(SIG_A, onClick);
+    CHECK(r.addRepeatButton(8, SIG_A));
+    CHECK(g_pinMode[8] == INPUT_PULLUP);
+    setPin(8, LOW);
+    advance(r, 31);  CHECK(clicks == 1 && lastPinArg == 8);    // at once (after the debounce)
+    advance(r, 499); CHECK(clicks == 1);
+    advance(r, 1);   CHECK(clicks == 2);                       // held 500 ms: repeats start
+    advance(r, 150); CHECK(clicks == 3);                       // then every 150 ms
+    advance(r, 300); CHECK(clicks == 5);
+    setPin(8, HIGH); advance(r, 1000);
+    CHECK(clicks == 5);                                        // let go: it stops, no release event
+    r.setRepeatTiming(200, 0);                                 // 0: no repeats, just the press
+    setPin(8, LOW); advance(r, 1000);
+    CHECK(clicks == 6);
+    setPin(8, HIGH); advance(r, 100);
+
+    // Wired to 3.3 V: rests LOW, reads HIGH when pressed
+    resetGlobals(); resetInputs(); setPin(9, LOW);
+    SignalSlot p; p.connect(SIG_A, onClick); p.connect(SIG_B, onLong);
+    p.addButton(9, SIG_A, SIG_B);
+    CHECK(p.setPressedLevel(9, HIGH));
+    CHECK(g_pinMode[9] == INPUT_PULLDOWN);
+    advance(p, 2000); CHECK(clicks == 0 && longs == 0);       // resting LOW is not a press
+    setPin(9, HIGH); advance(p, 100); setPin(9, LOW); advance(p, 31);
+    CHECK(clicks == 1);
+    setPin(9, HIGH); advance(p, 900); CHECK(longs == 1);
+    setPin(9, LOW); advance(p, 100); CHECK(clicks == 1);       // the release after a long press
+    // a repeat button wired the same way
+    p.addRepeatButton(11, SIG_A); setPin(11, LOW);
+    CHECK(p.setPressedLevel(11, HIGH));
+    advance(p, 100); CHECK(clicks == 1);
+    setPin(11, HIGH); advance(p, 31); CHECK(clicks == 2);
+    setPin(11, LOW); advance(p, 100);
+    // back to the normal wiring, and pins that are not buttons
+    CHECK(p.setPressedLevel(9, LOW) && g_pinMode[9] == INPUT_PULLUP);
+    p.watchPin(10, SIG_C);
+    CHECK(!p.setPressedLevel(10, HIGH));                       // watchPin is not a button
+    CHECK(!p.setPressedLevel(12, HIGH));                       // nothing on that pin
+
+    // Limits
+    resetGlobals(); diagCodes.clear(); SignalSlot f; f.setDiagnosticsCallback(onDiag);
+    CHECK(!f.addRepeatButton(8, SS_MAX_SIGNALS));
+    for (int i = 0; i < SS_MAX_INPUTS; i++) CHECK(f.addRepeatButton((uint8_t)(30 + i), SIG_A));
+    CHECK(!f.addRepeatButton(8, SIG_A));
+    CHECK(sawDiag(SS_DIAG_BAD_SIGNAL) && sawDiag(SS_DIAG_POOL_FULL));
+#else
+    SKIPPED("inputs");
+#endif
+}
+
+static void test_keys() {
+    printf("keys typed into Serial emit signals\n");
+#if SS_ENABLE_INPUTS
+    resetGlobals(); Serial.in.clear();
+    SignalSlot k; k.connect(SIG_A, slotAArg); k.connect(SIG_B, slotB); k.connect(SIG_C, slotC);
+    CHECK(k.onKey(Serial, 'r', SIG_A));
+    CHECK(k.onKey(Serial, 0, SIG_B));                // every other key
+    CHECK(k.msUntilNext() == SS_INPUT_POLL_MS);      // keys need reading
+    Serial.in = "r"; k.update();
+    CHECK(cntA == 1 && lastArg == 'r');
+    Serial.in = "xy\r\n"; k.update();
+    CHECK(cntB == 2);                                // line endings are not keys
+    CHECK(k.onKey(Serial, 'r', SIG_C));              // mapped again: the new signal
+    Serial.in = "r"; k.update();
+    CHECK(cntC == 1 && cntA == 1);
+    Serial.in = std::string(12, 'x'); k.update();
+    CHECK(Serial.in.size() == 4);                    // a few keys per update, the rest next time
+    k.update(); CHECK(Serial.in.empty());
+
+    resetGlobals(); diagCodes.clear(); SignalSlot f; f.setDiagnosticsCallback(onDiag);
+    CHECK(!f.onKey(Serial, 'r', SS_MAX_SIGNALS));
+    for (int i = 0; i < SS_MAX_KEYS; i++) CHECK(f.onKey(Serial, (char)('a' + i), SIG_A));
+    CHECK(!f.onKey(Serial, '!', SIG_A));
+    CHECK(f.onKey(Serial, 'a', SIG_B));              // remapping needs no new place
+    CHECK(sawDiag(SS_DIAG_BAD_SIGNAL) && sawDiag(SS_DIAG_POOL_FULL));
+    for (int i = 0; i < SS_QUEUE_SIZE; i++) f.emit(SIG_C);
+    diagCodes.clear();
+    Serial.in = "a"; f.update();
+    CHECK(sawDiag(SS_DIAG_QUEUE_FULL));
+    Serial.in.clear();
+#else
+    SKIPPED("inputs");
+#endif
+}
+
+static void test_every_after() {
+    printf("every() and after(): short forms of schedule()\n");
+#if SS_ENABLE_SCHEDULING
+    resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotA); ss.connect(SIG_B, slotAArg);
+    CHECK(ss.every(100, SIG_A) != SS_INVALID_HANDLE);
+    CHECK(ss.after(250, SIG_B, Arg::Int(4)) != SS_INVALID_HANDLE);
+    advance(ss, 99); CHECK(cntA == 0);
+    advance(ss, 1);  CHECK(cntA == 1);
+    advance(ss, 400); CHECK(cntA == 6 && lastArg == 4);
+    advance(ss, 1000); CHECK(cntA == 16);                      // after() fired once only
+    CHECK(ss.every(10, SS_MAX_SIGNALS) == SS_INVALID_HANDLE);
+#else
+    SKIPPED("scheduling");
+#endif
+}
+
+#if SS_ENABLE_TRACE
+static Print* traceSink;
+static void printingSlot() { traceSink->print("slot\n"); }
+static const char* traceName(SignalId id) { return id == SIG_A ? "BUTTON" : nullptr; }
+__attribute__((unused)) static bool alwaysNo() { return false; }
+__attribute__((unused)) static bool hookNo(SignalId, Arg&) { return false; }
+#endif
+
+static void test_trace() {
+    printf("trace: a line per event, with the rule that stopped it\n");
+#if SS_ENABLE_TRACE
+    resetGlobals(); Print out; traceSink = &out;
+    SignalSlot ss; ss.connect(SIG_A, printingSlot); ss.connect(SIG_B, slotB);
+    ss.emit(SIG_A); ss.update();
+    CHECK(out.buf == "slot\n");                     // no trace lines until traceTo()
+    out.buf.clear();
+    ss.traceTo(out); ss.setNameResolver(traceName);
+    g_millis = 1200; ss.emit(SIG_A, Arg::Int(2)); ss.update();
+    CHECK(out.buf == "1200 ms  BUTTON (2)\nslot\n");  // the line comes before the slots' output
+    out.buf.clear();
+    ss.emit(SIG_B, Arg::Int(-5)); ss.update();
+    CHECK(out.buf == "1200 ms  #1 (-5)\n");
+    out.buf.clear();
+    ss.mute(SIG_B); ss.emit(SIG_B); ss.update(); ss.unmute(SIG_B);
+    CHECK(out.buf == "1200 ms  #1 (0)  blocked: muted\n");
+    out.buf.clear();
+#if SS_ENABLE_CONSTRAINTS
+    ss.setThrottle(SIG_B, 100);
+    ss.emit(SIG_B); ss.update();
+    CHECK(out.buf.find("blocked: throttle") != std::string::npos);
+    ss.setThrottle(SIG_B, 0); ss.setCondition(SIG_B, alwaysNo);
+    ss.emit(SIG_B); ss.update();
+    CHECK(out.buf.find("blocked: condition") != std::string::npos);
+    ss.setCondition(SIG_B, nullptr);
+#endif
+#if SS_ENABLE_DEBOUNCING
+    ss.setDebounce(SIG_C, 50);
+    ss.emit(SIG_C, Arg::Int(9)); ss.update();
+    CHECK(out.buf.find("#2 (9)  waiting: debounce") != std::string::npos);
+#endif
+#if SS_ENABLE_DEPENDENCIES
+    ss.addEventDependency(SIG_D, SIG_E);
+    ss.emit(SIG_D); ss.update();
+    CHECK(out.buf.find("#3 (0)  blocked: dependency") != std::string::npos);
+#endif
+#if SS_ENABLE_HOOKS
+    ss.setBeforeHook(hookNo);
+    ss.emit(SIG_B); ss.update();
+    CHECK(out.buf.find("blocked: hook") != std::string::npos);
+    ss.setBeforeHook(nullptr);
+#endif
+#if SS_ENABLE_LAST_FIRED
+    ss.setChangesOnly(SIG_A);
+    ss.emit(SIG_A, Arg::Int(2)); ss.update();
+    CHECK(out.buf.find("BUTTON (2)  blocked: unchanged") != std::string::npos);
+#endif
+    out.buf.clear();
+    ss.traceOff();
+    ss.emit(SIG_A, Arg::Int(3)); ss.update();
+    CHECK(out.buf == "slot\n");
+#else
+    SKIPPED("trace");
+#endif
+}
+
+static void test_last_fired() {
+    printf("last fired: time since, last value, changes only\n");
+#if SS_ENABLE_LAST_FIRED
+    resetGlobals(); diagCodes.clear(); SignalSlot ss; ss.setDiagnosticsCallback(onDiag);
+    ss.connect(SIG_A, slotAArg); ss.connect(SIG_B, slotB);
+    CHECK(ss.msSince(SIG_A) == SS_NEVER && ss.lastValue(SIG_A).i == 0);
+    g_millis = 100; ss.emit(SIG_A, Arg::Int(7)); ss.update();
+    g_millis = 350;
+    CHECK(ss.msSince(SIG_A) == 250 && ss.lastValue(SIG_A).i == 7);
+    CHECK(ss.msSince(SIG_B) == SS_NEVER);
+    CHECK(ss.msSince(SS_MAX_SIGNALS) == SS_NEVER && ss.lastValue(SS_MAX_SIGNALS).i == 0);
+
+    ss.setChangesOnly(SIG_A);
+    CHECK(ss.isChangesOnly(SIG_A) && !ss.isChangesOnly(SIG_B) && !ss.isChangesOnly(SS_MAX_SIGNALS));
+    ss.emit(SIG_A, Arg::Int(7)); ss.update(); CHECK(cntA == 1);     // same value: dropped
+    CHECK(ss.msSince(SIG_A) == 250);                                // and it did not count as firing
+    ss.emit(SIG_A, Arg::Int(8)); ss.update(); CHECK(cntA == 2);
+    ss.emit(SIG_A, Arg::Int(7)); ss.update(); CHECK(cntA == 3);     // differs from the last one
+#if SS_ENABLE_CONSTRAINTS
+    CHECK(ss.getBlockedCount(SIG_A) == 1);
+#endif
+    ss.setChangesOnly(SIG_A, false);
+    ss.emit(SIG_A, Arg::Int(7)); ss.update(); CHECK(cntA == 4);
+    ss.setChangesOnly(SIG_B);                        // the first event always passes
+    ss.emit(SIG_B); ss.update(); ss.emit(SIG_B); ss.update();
+    CHECK(cntB == 1);
+    ss.setChangesOnly(SS_MAX_SIGNALS, true);
+    CHECK(sawDiag(SS_DIAG_BAD_SIGNAL));
+#if SS_ENABLE_CONSTRAINTS
+    // The throttle reads the same record of when a signal last fired
+    ss.setThrottle(SIG_A, 100);
+    ss.emit(SIG_A, Arg::Int(1)); ss.update(); CHECK(cntA == 4);
+    g_millis += 100; ss.emit(SIG_A, Arg::Int(1)); ss.update(); CHECK(cntA == 5);
+#endif
+    ss.reset();
+    CHECK(ss.msSince(SIG_A) == SS_NEVER && !ss.isChangesOnly(SIG_B));
+#else
+    SKIPPED("last fired");
+#endif
+}
+
 #if SS_ENABLE_WIDE_ARG
 static Arg lastWide;
 static void wideSlot(Arg a) { lastWide = a; cntA++; }
@@ -1165,6 +1545,13 @@ int main() {
     test_handles_once_mute();
     test_latest_only();
     test_inputs();
+    test_analog();
+    test_encoder();
+    test_repeat_and_pressed_high();
+    test_keys();
+    test_every_after();
+    test_trace();
+    test_last_fired();
     test_watchdogs();
     test_wide_arg();
     test_names();

@@ -7,6 +7,7 @@
  *   - slots can carry a context pointer (objects, state) and a typed payload
  *   - rules: throttle, true debounce, condition gate, dependencies, chains,
  *     delayed/repeating emits, record + non-blocking playback
+ *   - inputs read in update(): buttons, pins, analog levels, rotary encoders, keys
  *   - no heap, no STL, no virtual calls
  *
  * Author: Alex Gabriel Malisa
@@ -30,6 +31,7 @@ typedef uint8_t  SlotHandle;               // returned by connect(); 0 = not con
 static const SignalId    SS_ANY            = 0xFF;    // wildcard (connectAll)
 static const SignalId    SS_NONE           = 0xFE;    // reserved / tombstone
 static const SchedHandle SS_INVALID_HANDLE = 0xFFFF;
+static const uint32_t    SS_NEVER          = 0xFFFFFFFF;  // msSince(): the signal has not fired
 
 // How every function takes a signal: a number, a plain enum or an enum class all
 // convert to it, so `enum class Sig : SignalId { Start, Stop };` works without
@@ -95,8 +97,8 @@ enum SSDiag {
     SS_DIAG_QUEUE_FULL   = 1,   // event dropped, queue full           (detail = 0)
     SS_DIAG_CHAIN_DEPTH  = 2,   // emit->emit cycle or emitNow nesting cut off (detail = hops or nesting level)
     SS_DIAG_SLOW_SLOT    = 3,   // slot ran longer than threshold      (detail = ms, clamped to 255)
-    SS_DIAG_BAD_SIGNAL   = 4,   // id >= SS_MAX_SIGNALS
-    SS_DIAG_POOL_FULL    = 5,   // slot / dependency / chain / debounce pool is full
+    SS_DIAG_BAD_SIGNAL   = 4,   // id >= SS_MAX_SIGNALS, or another argument out of range
+    SS_DIAG_POOL_FULL    = 5,   // slot / dependency / chain / debounce / input / key pool is full
     SS_DIAG_SCHED_FULL   = 6,   // scheduler table full
     SS_DIAG_WATCHDOG     = 7    // a watchdog ran out; id = the signal it waited for
 };
@@ -231,6 +233,24 @@ public:
     SchedHandle schedule(SignalRef id, uint32_t delayMs, Arg arg = Arg(), bool repeat = false, uint32_t intervalMs = 0);
     bool cancel(SchedHandle h);
     uint8_t cancelAll(SignalRef id);                        // returns how many were cancelled
+    // Short forms: every(1000, SIG_TICK) emits SIG_TICK once a second, starting a
+    // second from now; after(500, SIG_OFF) emits SIG_OFF once, half a second from now.
+    SchedHandle every(uint32_t ms, SignalRef id, Arg arg = Arg()) { return schedule(id, ms, arg, true, ms); }
+    SchedHandle after(uint32_t ms, SignalRef id, Arg arg = Arg()) { return schedule(id, ms, arg, false, 0); }
+#endif
+
+#if SS_ENABLE_LAST_FIRED
+    // How long ago `id` last fired, in ms (up to about 49 days), or SS_NEVER if it
+    // has not fired since start or reset().
+    uint32_t msSince(SignalRef id) const;
+    // The value `id` last fired with; Arg() (zero) if it has not fired.
+    Arg      lastValue(SignalRef id) const;
+    // Changes only: an event that carries the same value the signal last fired
+    // with is dropped (and counted in getBlockedCount()). Checked after every other
+    // rule, just before the slots run. For a sensor that reports the same reading
+    // again and again.
+    void setChangesOnly(SignalRef id, bool on = true);
+    bool isChangesOnly(SignalRef id) const;
 #endif
 
 #if SS_ENABLE_CHAINS
@@ -271,7 +291,9 @@ public:
 #endif
 
 #if SS_ENABLE_INPUTS
-    // Pins are read in update(), so call it every few milliseconds for these to work.
+    // Pins and keys are read in update(), so call it every few milliseconds for
+    // these to work. Pins, buttons, analog pins and encoders share SS_MAX_INPUTS
+    // places; keys have SS_MAX_KEYS.
     //
     // watchPin: emits `sig` with Arg::Int(HIGH or LOW) each time the pin changes
     // level and then stays there for the debounce time. Set the pin's mode yourself.
@@ -287,6 +309,49 @@ public:
     // Times used by every input. Defaults: 30 ms debounce, 800 ms long press,
     // 300 ms double click.
     void setButtonTiming(uint16_t debounceMs, uint16_t longPressMs, uint16_t doubleClickMs);
+    // addRepeatButton: for + and - buttons. `sig` fires as soon as the button is
+    // pressed, and again and again while it is held: first after 500 ms, then
+    // every 150 ms (see setRepeatTiming). Carries the pin number, like addButton.
+    bool addRepeatButton(uint8_t pin, SignalRef sig);
+    // everyMs 0: no repeats, only the press.
+    void setRepeatTiming(uint16_t firstMs, uint16_t everyMs);
+    // For a button that connects the pin to 3.3 V / 5 V when pressed (or a module
+    // whose output goes HIGH, like a touch sensor), call setPressedLevel(pin, HIGH)
+    // after adding it. It switches the pin's internal pull-down on where the board
+    // has one (ESP32, Pico, SAMD); on an Uno, Mega or Nano, fit a 10k resistor from
+    // the pin to GND. LOW goes back to the normal wiring. False if no button
+    // (addButton or addRepeatButton) uses that pin.
+    bool setPressedLevel(uint8_t pin, uint8_t level);
+
+    // addEncoder: a rotary encoder on two pins (CLK and DT on the common KY-040
+    // module). `sig` fires once per click, carrying +1 one way and -1 the other
+    // (Arg::Int); swap the pins if it counts the wrong way. stepsPerClick is how
+    // many signal changes one click makes: 4 on most encoders, 2 or 1 on some.
+    // The pins are read in update(), so a loop() that blocks misses fast turns.
+    bool addEncoder(uint8_t pinA, uint8_t pinB, SignalRef sig, uint8_t stepsPerClick = 4);
+
+    // Analog pins are read every SS_INPUT_POLL_MS (10 ms), and each reading counts
+    // for 1/8 of an average, so a single noisy reading moves it only a little.
+    // Events carry the average reading (Arg::Uint).
+    //
+    // watchAnalog: onHigh fires when the reading rises above highLevel, onLow when
+    // it falls below lowLevel. After one has fired, it cannot fire again until the
+    // reading has crossed the other level, so a reading that wobbles around one
+    // level does not fire over and over. If the reading is already above highLevel
+    // (or below lowLevel) when watching starts, that event fires at the first
+    // reading. Pass SS_NONE for a signal you do not need; lowLevel must not be
+    // above highLevel.
+    bool watchAnalog(uint8_t pin, SignalRef onHigh, uint16_t highLevel, SignalRef onLow, uint16_t lowLevel);
+    // trackAnalog: `sig` fires with the first reading, then each time the reading
+    // has moved by minChange or more from the last one sent. For knobs, sliders
+    // and showing a sensor on a display.
+    bool trackAnalog(uint8_t pin, SignalRef sig, uint16_t minChange);
+
+    // onKey: a key typed into `from` (normally Serial, as in onKey(Serial, 'r',
+    // SIG_REPORT)) emits `sig`, carrying the key (Arg::Int). Key 0 catches every key
+    // that has no signal of its own, except line endings. Mapping a key again
+    // replaces its signal. Keys are read in update(), all from the same stream.
+    bool onKey(Stream& from, char key, SignalRef sig);
 #endif
 
 #if SS_ENABLE_PERFORMANCE
@@ -312,6 +377,16 @@ public:
     // -----------------------------------------------------------
     // Diagnostics / info
     // -----------------------------------------------------------
+#if SS_ENABLE_TRACE
+    // Prints a line for every event as it happens: the time, the signal (its name
+    // if setNameResolver() gives one), its value as a whole number, and the rule
+    // that stopped it, if one did:
+    //   1200 ms  BUTTON (2)
+    //   1250 ms  REPORT (0)  blocked: throttle
+    // traceOff() stops it. Its printing code is only linked in if traceTo() is called.
+    void traceTo(Print& out) { traceOut = &out; traceFn = &SignalSlot::traceLine; }
+    void traceOff()          { traceFn = nullptr; }
+#endif
     void setDiagnosticsCallback(SSDiagFn fn) { diagFn = fn; }
     // Names for printSystemState(). Return nullptr for a signal without a name.
     void setNameResolver(SSNameFn fn)        { nameFn = fn; flashNameFn = nullptr; }
@@ -359,10 +434,12 @@ private:
 #if SS_ENABLE_CONSTRAINTS || SS_ENABLE_PERFORMANCE
     struct Meta {
         uint8_t  blocked;
-#if SS_ENABLE_CONSTRAINTS
+#if SS_ENABLE_CONSTRAINTS && !SS_ENABLE_LAST_FIRED   // with it, lastAt[] and firedBits[] serve
         uint8_t  fired;                   // has fired at least once (throttle start condition)
-        uint16_t minInterval;
         uint32_t lastFire;
+#endif
+#if SS_ENABLE_CONSTRAINTS
+        uint16_t minInterval;
         bool   (*cond)();
 #endif
 #if SS_ENABLE_PERFORMANCE
@@ -391,9 +468,21 @@ private:
     struct Rec { uint32_t t; Arg arg; SignalId sig; };
 #endif
 #if SS_ENABLE_INPUTS
-    enum { IN_RAW = 1, IN_STABLE = 2, IN_BUTTON = 4, IN_LONG_SENT = 8, IN_WAIT_DOUBLE = 16, IN_SUPPRESS = 32 };
-    // t: press start (long press) or release time (double click), never both at once
-    struct Input { uint32_t rawSince; uint32_t t; uint8_t pin; uint8_t flags; SignalId a, b, c; };
+    enum { IN_PIN = 0, IN_BUTTON, IN_REPEAT, IN_THRESHOLD, IN_TRACK, IN_ENCODER };     // Input::kind
+    // Input::flags. Pins and buttons use the first six; analog inputs use their own
+    // three in the same bits.
+    enum { IN_RAW = 1, IN_STABLE = 2, IN_LONG_SENT = 4, IN_WAIT_DOUBLE = 8, IN_SUPPRESS = 16, IN_PRESS_HIGH = 32,
+           IN_ABOVE = 1, IN_BELOW = 2, IN_SENT = 4 };
+    // t: press start (long press), release time (double click) or next repeat
+    struct PinIn     { uint32_t rawSince; uint32_t t; };
+    // sum: 8 x the average reading. Threshold: high/low are the levels. Track:
+    // high is the smallest change sent, low the last reading sent.
+    struct AnalogIn  { uint32_t sum; uint16_t high; uint16_t low; };
+    // state: the pins now (bits 0-1) and at a click position (bits 2-3)
+    struct EncoderIn { uint8_t pinB; uint8_t state; int8_t count; uint8_t steps; };
+    // a, b, c: signals (button: click, long press, double click; threshold: high, low)
+    struct Input { union { PinIn dig; AnalogIn ana; EncoderIn enc; }; uint8_t pin; uint8_t kind; uint8_t flags; SignalId a, b, c; };
+    struct Key   { char key; SignalId sig; };
 #endif
 #if SS_ENABLE_WATCHDOGS
     struct Watchdog { uint32_t deadline; uint32_t timeout; SignalId trigger; SignalId expected; SignalId fault; uint8_t armed; };
@@ -455,11 +544,29 @@ private:
 #if SS_ENABLE_INPUTS
     Input    inputs[SS_MAX_INPUTS] {};
     uint8_t  inputCount {};
-    uint16_t debounceMs {}, longPressMs {}, doubleClickMs {};
-    bool     timingSet {};                 // false: defaults are filled in by the first input
-    // Set by the first watchPin()/addButton(). update() calls the input code only
-    // through this, so a sketch that never adds an input does not link it.
-    void   (*inputPoll)(SignalSlot&, uint32_t) = nullptr;
+    uint16_t debounceMs {}, longPressMs {}, doubleClickMs {}, repeatFirstMs {}, repeatEveryMs {};
+    bool     timingSet {};                 // false: defaults are filled in when first needed
+    uint16_t analogAt {};                  // when the analog pins were last read (low 16 bits of millis)
+    Key      keys[SS_MAX_KEYS] {};
+    uint8_t  keyCount {};
+    Stream*  keyIn {};
+    // Set when the first input of each kind is added. update() calls the input
+    // code only through these, so a sketch does not link the code for kinds of
+    // input it never adds.
+    void   (*inputPoll)(SignalSlot&, uint32_t) = nullptr;     // pins and buttons
+    void   (*analogPoll)(SignalSlot&, uint32_t) = nullptr;
+    void   (*encoderPoll)(SignalSlot&, uint32_t) = nullptr;
+    void   (*keyPoll)(SignalSlot&, uint32_t) = nullptr;
+#endif
+#if SS_ENABLE_LAST_FIRED
+    uint32_t lastAt[SS_MAX_SIGNALS] {};
+    Arg      lastVal[SS_MAX_SIGNALS] {};
+    uint8_t  firedBits[(SS_MAX_SIGNALS + 7) / 8] {};
+    uint8_t  changesBits[(SS_MAX_SIGNALS + 7) / 8] {};
+#endif
+#if SS_ENABLE_TRACE
+    Print*   traceOut {};
+    void   (*traceFn)(SignalSlot&, SignalId, const Arg&, uint8_t) = nullptr;
 #endif
 #if SS_ENABLE_PERFORMANCE
     bool     perfEnabled {};
@@ -515,10 +622,25 @@ private:
     uint32_t playbackTime(uint32_t recordedMs) const;
 #endif
 #if SS_ENABLE_INPUTS
-    bool addInput(uint8_t pin, uint8_t flags, SignalId a, SignalId b, SignalId c);
-    void serviceInputs(uint32_t now);
-    static void pollInputs(SignalSlot& s, uint32_t now) { s.serviceInputs(now); }
+    Input* newInput(uint8_t pin, uint8_t kind, SignalId forDiag);
+    bool addPinInput(uint8_t pin, uint8_t kind, SignalId a, SignalId b, SignalId c);
+    bool addAnalogInput(uint8_t pin, uint8_t kind, SignalId a, SignalId b, uint16_t high, uint16_t low);
+    void timingDefaults();
     void emitInput(SignalId sig, uint8_t pin);
+    bool emitReading(SignalId sig, uint16_t value);
+    void serviceInputs(uint32_t now);
+    void serviceAnalog(uint32_t now);
+    void serviceEncoders(uint32_t now);
+    void serviceKeys(uint32_t now);
+    static void pollInputs(SignalSlot& s, uint32_t now)   { s.serviceInputs(now); }
+    static void pollAnalog(SignalSlot& s, uint32_t now)   { s.serviceAnalog(now); }
+    static void pollEncoders(SignalSlot& s, uint32_t now) { s.serviceEncoders(now); }
+    static void pollKeys(SignalSlot& s, uint32_t now)     { s.serviceKeys(now); }
+#endif
+#if SS_ENABLE_TRACE
+    // why: 0 = fired, else the rule that stopped the event (TR_...)
+    enum { TR_FIRED = 0, TR_MUTED, TR_HOOK, TR_DEBOUNCE, TR_CONDITION, TR_THROTTLE, TR_DEPENDENCY, TR_UNCHANGED };
+    static void traceLine(SignalSlot& s, SignalId id, const Arg& arg, uint8_t why);
 #endif
 #if SS_ENABLE_WATCHDOGS
     void serviceWatchdogs(uint32_t now);

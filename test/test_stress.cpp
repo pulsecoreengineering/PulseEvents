@@ -9,6 +9,7 @@
 
 extern uint32_t g_millis;
 extern uint8_t g_pinLevel[64];
+extern uint16_t g_analogLevel[64];
 extern int g_fail, g_checks;
 #define CHECK(cond) do { g_checks++; if (!(cond)) { g_fail++; printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); } } while (0)
 
@@ -21,6 +22,9 @@ SignalSlot* S;
 bool quiet;                       // true: slots stop taking random actions
 unsigned fires;
 SchedHandle handles[8];
+#if SS_ENABLE_TRACE
+Print sink;                       // trace lines go here and are thrown away
+#endif
 SlotHandle slotHandles[8];
 
 SignalId anyId() { return (SignalId)rnd(SS_MAX_SIGNALS + 2); }   // includes invalid ids
@@ -34,7 +38,7 @@ void slotAll(void*, SignalId, Arg)   { fires++; }
 __attribute__((unused)) bool coin()  { return rnd(2) == 0; }
 
 void act(bool inSlot) {
-    switch (rnd(20)) {
+    switch (rnd(22)) {
         case 0:  S->emit(anyId(), Arg::Int((int32_t)rnd(1000))); break;
         case 1:  S->emitNow(anyId()); break;
         case 2:  S->emitFromISR(anyId(), Arg::Uint(rnd(1000))); break;
@@ -87,10 +91,33 @@ void act(bool inSlot) {
                  break;
         case 18: S->setLatestOnly(anyId(), rnd(2) == 0); break;
 #if SS_ENABLE_INPUTS
-        case 19: if (rnd(2)) S->addButton((uint8_t)rnd(8), anyId(), rnd(2) ? anyId() : SS_NONE, rnd(2) ? anyId() : SS_NONE);
-                 else S->watchPin((uint8_t)rnd(8), anyId());
+        case 19: switch (rnd(9)) {
+                     case 0:  S->addButton((uint8_t)rnd(8), anyId(), rnd(2) ? anyId() : SS_NONE, rnd(2) ? anyId() : SS_NONE); break;
+                     case 1:  S->watchPin((uint8_t)rnd(8), anyId()); break;
+                     case 2:  S->addRepeatButton((uint8_t)rnd(8), anyId()); break;
+                     case 3:  S->setPressedLevel((uint8_t)rnd(8), rnd(2) ? HIGH : LOW); break;
+                     case 4:  S->watchAnalog((uint8_t)rnd(8), anyId(), (uint16_t)rnd(1024), rnd(2) ? anyId() : SS_NONE, (uint16_t)rnd(1024)); break;
+                     case 5:  S->trackAnalog((uint8_t)rnd(8), anyId(), (uint16_t)rnd(50)); break;
+                     case 6:  S->addEncoder((uint8_t)rnd(8), (uint8_t)rnd(8), anyId(), (uint8_t)rnd(5)); break;
+                     case 7:  S->onKey(Serial, (char)("abc\0"[rnd(4)]), anyId()); break;
+                     default: S->setButtonTiming((uint16_t)rnd(50), (uint16_t)rnd(900), (uint16_t)rnd(400));
+                              S->setRepeatTiming((uint16_t)rnd(600), (uint16_t)rnd(200)); break;
+                 }
                  break;
 #endif
+#if SS_ENABLE_SCHEDULING
+        case 20: handles[rnd(8)] = rnd(2) ? S->every(1 + rnd(300), anyId()) : S->after(rnd(300), anyId()); break;
+#endif
+        case 21: switch (rnd(3)) {
+#if SS_ENABLE_LAST_FIRED
+                     case 0:  S->setChangesOnly(anyId(), rnd(2) == 0); (void)S->msSince(anyId()); break;
+#endif
+#if SS_ENABLE_TRACE
+                     case 1:  if (rnd(2)) S->traceTo(sink); else S->traceOff(); break;
+#endif
+                     default: break;
+                 }
+                 break;
 #if SS_ENABLE_WATCHDOGS
         case 16: switch (rnd(3)) {
                      case 0:  S->addWatchdog(anyId(), anyId(), 1 + rnd(300), anyId()); break;
@@ -116,6 +143,11 @@ void run_stress_tests() {
         for (int step = 0; step < steps; step++) {
             act(false);
             if (rnd(3) == 0) g_pinLevel[rnd(8)] ^= 1;     // pins bounce and change at random
+            if (rnd(4) == 0) g_analogLevel[rnd(8)] = (uint16_t)rnd(1024);
+            if (rnd(8) == 0) Serial.in += "abcx\r"[rnd(5)];   // keys arrive
+#if SS_ENABLE_TRACE
+            sink.buf.clear();
+#endif
             g_millis += rnd(20);
             bus.update();
             if (bus.queuedEvents() > SS_QUEUE_SIZE) overfull++;
@@ -126,6 +158,7 @@ void run_stress_tests() {
         // The bus must still dispatch: with slots quiet and timers stopped, one more
         // event has to leave the queue. A bus stuck mid-dispatch keeps it forever.
         quiet = true;
+        Serial.in.clear();
         bus.emit(0);
         for (int round = 0; round < 500 && bus.queuedEvents(); round++) {
 #if SS_ENABLE_SCHEDULING

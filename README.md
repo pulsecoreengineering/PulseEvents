@@ -17,19 +17,19 @@ default feature is in use.
 
 This is version 1.1.0. [CHANGELOG.md](CHANGELOG.md) lists what changed.
 
-- Every change is compiled for Arduino Uno, Mega 2560, Nano Every, ESP32, ESP8266 and Raspberry
-  Pi Pico.
+- Every change is compiled for Arduino Uno, Mega 2560, Nano Every, ESP32, ESP8266, Raspberry
+  Pi Pico and STM32F411RC.
 - The tests run on a computer in 21 different settings, with memory error checking turned on.
   With every default feature on that is 532 checks, including a randomized stress test, and they
   run 99.7 % of the library's lines. Each example is also run there, with simulated key presses,
   button presses and analog readings.
-- On real hardware, version 1.0.0 passed all 11 SelfTest checks on an Arduino Uno and on a classic ESP32
-  (an ESP32-S board). In the interrupt test, interrupts arrived while the main loop sent events
-  into the same queue (2,942 and 41,892 on the Uno, 6,000 and 159,712 on the ESP32), and every
-  event was delivered once, in order. The second-core test added in 1.0.1 has not run on a
-  board yet, and nothing has run on a Mega, Nano Every, ESP8266 or Pico. The inputs added in
-  1.1.0 (analog pins, encoders, repeat buttons and keys) have only been tested on the computer so
-  far. SelfTest checks the library on your board in about 10 seconds (see
+- On real hardware, version 1.0.0 passed all 11 SelfTest checks on an Arduino Uno and on a
+  classic ESP32 (an ESP32-S board). In the interrupt test, interrupts arrived while the main loop
+  sent events into the same queue (2,942 and 41,892 on the Uno, 6,000 and 159,712 on the ESP32),
+  and every event was delivered once, in order. The second-core test added in 1.0.1 has not run
+  on a board yet, and nothing has run on a Mega, Nano Every, ESP8266, Pico or STM32. The inputs
+  added in 1.1.0 (analog pins, encoders, repeat buttons and keys) have only been tested on the
+  computer so far. SelfTest checks the library on your board in about 10 seconds (see
   [Check it on your board](#check-it-on-your-board)).
 
 ## Install
@@ -242,8 +242,8 @@ ss.setPressedLevel(4, HIGH);           // this button reads HIGH when pressed
 ```
 
 This also switches on the pin's internal pull-down on boards that have one (ESP32, Raspberry Pi
-Pico, SAMD). An Uno, Mega or Nano has none, so add a 10 kΩ resistor from the pin to GND. A module
-that drives its own output, like the touch sensor, needs no resistor.
+Pico, STM32, SAMD). An Uno, Mega or Nano has none, so add a 10 kΩ resistor from the pin to GND.
+A module that drives its own output, like the touch sensor, needs no resistor.
 
 An Uno has room for 3 inputs (buttons, watched pins, analog pins and encoders together), a Mega
 for 4 and 32-bit boards for 8. They are read in `update()`, so `loop()` must come round at least
@@ -592,6 +592,7 @@ and debounce. For the interrupt test, connect one jumper wire between these two 
 | ESP32-S2, S3, C3, C6 | GPIO 4 | GPIO 5 |
 | ESP8266 | GPIO 14 (D5) | GPIO 12 (D6) |
 | Raspberry Pi Pico | GP15 | GP14 |
+| STM32F411 (Nucleo-F411RE, own boards) | PA6 | PA7 |
 
 The first pin then makes a fast on/off signal (PWM) by itself, so interrupts arrive at random
 moments while the main loop is busy with SignalSlot. The test checks that no event is lost, doubled
@@ -832,7 +833,7 @@ Every function is described in `src/SignalSlot.h`. The examples are listed under
   version needs an entry in `CHANGELOG.md`. CI checks both, and that a release tag such as
   `v1.0.0` matches them. It also runs `arduino-lint` with the Library Manager rules.
 - Every warning is an error. The library also builds with `-Wconversion`.
-- CI (`.github/workflows/ci.yml`) runs all of the above and compiles every example for the six
+- CI (`.github/workflows/ci.yml`) runs all of the above and compiles every example for the seven
   boards listed under [Status](#status).
 
 ## License

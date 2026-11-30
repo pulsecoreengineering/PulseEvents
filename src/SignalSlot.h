@@ -318,7 +318,7 @@ public:
     // For a button that connects the pin to 3.3 V / 5 V when pressed (or a module
     // whose output goes HIGH, like a touch sensor), call setPressedLevel(pin, HIGH)
     // after adding it. It switches the pin's internal pull-down on where the board
-    // has one (ESP32, Pico, SAMD); on an Uno, Mega or Nano, fit a 10k resistor from
+    // has one (ESP32, Pico, STM32, SAMD); on an Uno, Mega or Nano, fit a 10k resistor from
     // the pin to GND. LOW goes back to the normal wiring. False if no button
     // (addButton or addRepeatButton) uses that pin.
     bool setPressedLevel(uint8_t pin, uint8_t level);

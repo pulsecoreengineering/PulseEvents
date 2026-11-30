@@ -907,10 +907,11 @@ void SignalSlot::servicePlayback(uint32_t now) {
 // Inputs: pins, buttons, analog pins, encoders and keys, read in update()
 // ---------------------------------------------------------------
 #if SS_ENABLE_INPUTS
-// A button pressed to HIGH needs a pull-down. Boards on the common Arduino API
-// (Pico, Nano Every, Uno R4, Nano 33) name it even where the chip has none, in
-// which case the pin is left floating and needs a resistor, as on AVR.
-#if defined(INPUT_PULLDOWN) || defined(ARDUINO_API_VERSION)
+// A button pressed to HIGH needs a pull-down. Every STM32 pin has one. Boards on
+// the common Arduino API (Pico, Nano Every, Uno R4, Nano 33) name it even where
+// the chip has none, in which case the pin is left floating and needs a
+// resistor, as on AVR.
+#if defined(INPUT_PULLDOWN) || defined(ARDUINO_API_VERSION) || defined(ARDUINO_ARCH_STM32)
   #define SS_PULLDOWN INPUT_PULLDOWN
 #else
   #define SS_PULLDOWN INPUT

@@ -31,6 +31,8 @@ written for 1.0 work unchanged.
   way round.
 - RAM with the default settings: 522 B on an Uno (453 B in 1.0.1), 1,436 B on a Mega (1,345 B),
   3,960 B on 32-bit boards (3,760 B).
+- STM32: every example is built for the STM32F411RC in CI, `setPressedLevel()` uses the STM32's
+  internal pull-down, and SelfTest uses PA6 and PA7 for its interrupt wire.
 - New examples Analog, Encoder and Sensor. Blink uses `every()` and `after()`, and Diagnostics
   reads its keys with `onKey()` and can turn the trace on.
 - 532 checks in 21 settings combinations, 99.7 % of the library's lines run by the tests.

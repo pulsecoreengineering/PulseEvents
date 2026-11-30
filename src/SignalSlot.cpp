@@ -315,6 +315,43 @@ void SignalSlot::update() {
     }
 }
 
+// Time left until `due`, 0 if it has passed (rollover-safe).
+static inline uint32_t ssTimeLeft(uint32_t due, uint32_t now) {
+    int32_t d = (int32_t)(due - now);
+    return d > 0 ? (uint32_t)d : 0;
+}
+
+uint32_t SignalSlot::msUntilNext() const {
+    if (qCount) return 0;                         // queued events: work to do now
+    uint32_t now = SS_MILLIS();
+    uint32_t next = SS_NO_DEADLINE;
+    (void)now;                                    // unused when every timed feature is off
+#if SS_ENABLE_SCHEDULING
+    for (uint8_t i = 0; i < SS_MAX_SCHEDULED; i++) {
+        if (sched[i].flags & SCHED_ACTIVE) { uint32_t w = ssTimeLeft(sched[i].due, now); if (w < next) next = w; }
+    }
+#endif
+#if SS_ENABLE_DEBOUNCING
+    for (uint8_t i = 0; i < debCount; i++) {
+        if (deb[i].pending) { uint32_t w = ssTimeLeft(deb[i].due, now); if (w < next) next = w; }
+    }
+#endif
+#if SS_ENABLE_WATCHDOGS
+    for (uint8_t i = 0; i < dogCount; i++) {
+        if (dogs[i].armed) { uint32_t w = ssTimeLeft(dogs[i].deadline, now); if (w < next) next = w; }
+    }
+#endif
+#if SS_ENABLE_RECORDING
+    if (playing && playIdx < recCount) {          // same timeline as servicePlayback()
+        uint32_t target  = (uint32_t)((float)rec[playIdx].t / playSpeed);
+        uint32_t elapsed = now - playStart;
+        uint32_t w = target > elapsed ? target - elapsed : 0;
+        if (w < next) next = w;
+    }
+#endif
+    return next;
+}
+
 // Pipeline: hook -> debounce -> condition -> throttle -> dependencies -> fire.
 // An event that is blocked by a rule does NOT count as having happened:
 // it does not satisfy prerequisites, trigger chains, or get recorded.

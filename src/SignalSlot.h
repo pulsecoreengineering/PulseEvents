@@ -29,6 +29,7 @@ typedef uint16_t SchedHandle;              // scheduler handle (generation + ind
 static const SignalId    SS_ANY            = 0xFF;    // wildcard (connectAll)
 static const SignalId    SS_NONE           = 0xFE;    // reserved / tombstone
 static const SchedHandle SS_INVALID_HANDLE = 0xFFFF;
+static const uint32_t    SS_NO_DEADLINE    = 0xFFFFFFFFUL;   // msUntilNext(): nothing timed is pending
 
 // Put this on your own interrupt handlers that call emitFromISR():
 //     void SS_ISR_ATTR onPin() { ss.emitFromISR(SIG_PIN); }
@@ -119,9 +120,16 @@ public:
     bool emitNow(SignalId id, Arg arg = Arg());            // synchronous. main context only.
                                                            // false if nested deeper than SS_MAX_NESTING.
 
-    // Run from loop(): services scheduler/debounce/playback, then dispatches
-    // up to SS_MAX_EVENTS_PER_UPDATE queued events.
+    // Run from loop(): services scheduler/debounce/playback/watchdogs, then
+    // dispatches up to SS_MAX_EVENTS_PER_UPDATE queued events.
     void update();
+
+    // How long until update() next has timed work: a scheduled emit, a debounced
+    // event, a playback step or a watchdog deadline. 0 means call update() now
+    // (events are queued or something is already due); SS_NO_DEADLINE means
+    // nothing timed is pending. Lets a sketch sleep between updates. An interrupt
+    // that emits can still wake the board earlier, so call update() after waking.
+    uint32_t msUntilNext() const;
 
     // -----------------------------------------------------------
     // Rules

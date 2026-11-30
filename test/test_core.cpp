@@ -705,6 +705,52 @@ static void test_watchdogs() {
 #endif
 }
 
+static void test_ms_until_next() {
+    printf("msUntilNext: time until the next timed work\n");
+    resetGlobals(); SignalSlot ss; ss.connect(SIG_A, slotA);
+    CHECK(ss.msUntilNext() == SS_NO_DEADLINE);       // nothing pending
+    ss.emit(SIG_A);
+    CHECK(ss.msUntilNext() == 0);                    // queued: update now
+    ss.update();
+#if SS_ENABLE_SCHEDULING
+    ss.schedule(SIG_A, 500); ss.schedule(SIG_B, 200);
+    CHECK(ss.msUntilNext() == 200);                  // the nearest one
+    g_millis += 150; CHECK(ss.msUntilNext() == 50);
+    g_millis += 100; CHECK(ss.msUntilNext() == 0);   // overdue: update now
+    ss.update();
+    CHECK(ss.msUntilNext() == 250);                  // SIG_A at 500, now 250
+    ss.cancelAll(SIG_A);
+    CHECK(ss.msUntilNext() == SS_NO_DEADLINE);
+#endif
+#if SS_ENABLE_DEBOUNCING
+    ss.setDebounce(SIG_C, 30);
+    ss.emit(SIG_C); ss.update();                     // waiting in the debounce
+    CHECK(ss.msUntilNext() == 30);
+    g_millis += 30; ss.update();
+    CHECK(ss.msUntilNext() == SS_NO_DEADLINE);
+#endif
+#if SS_ENABLE_WATCHDOGS
+    ss.addWatchdog(SIG_D, SIG_E, 1000, SIG_C);
+    ss.emit(SIG_D); ss.update();
+    CHECK(ss.msUntilNext() == 1000);
+    ss.disarmWatchdog(SIG_E);
+    CHECK(ss.msUntilNext() == SS_NO_DEADLINE);
+#endif
+#if SS_ENABLE_RECORDING
+    g_millis = 10000; ss.startRecording();
+    ss.emit(SIG_A); ss.update();
+    g_millis += 100; ss.emit(SIG_A); ss.update();
+    ss.stopRecording();
+    g_millis += 1000; ss.startPlayback(1.0f);
+    CHECK(ss.msUntilNext() == 0);                    // first recorded event is due at once
+    ss.update();
+    CHECK(ss.msUntilNext() == 100);
+    g_millis += 40; CHECK(ss.msUntilNext() == 60);
+    ss.stopPlayback();
+    CHECK(ss.msUntilNext() == SS_NO_DEADLINE);
+#endif
+}
+
 static void test_peaks() {
     printf("usage peaks\n");
     resetGlobals(); SignalSlot ss;
@@ -757,6 +803,7 @@ int main() {
     test_slow_slot_watch();
     test_perf_and_info();
     test_watchdogs();
+    test_ms_until_next();
     test_peaks();
     run_stress_tests();
     printf("\n%d checks, %d failed\n", g_checks, g_fail);

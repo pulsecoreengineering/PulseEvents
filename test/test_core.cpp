@@ -1099,6 +1099,43 @@ static void test_peaks() {
     CHECK(out.buf.find("  peak 2") != std::string::npos);   // slots
 }
 
+static void test_remaining_calls() {
+    printf("calls no other test reaches (found by the coverage report)\n");
+    resetGlobals(); SignalSlot ss;
+    CHECK(ss.begin());
+    ss.connect(SIG_A, slotAArg); ss.connect(SIG_A, slotA);
+    CHECK(ss.disconnect(SIG_A, slotAArg));           // the variant for slots that take an Arg
+    CHECK(!ss.disconnect(SIG_A, slotAArg));
+    CHECK(!ss.disconnectCtx(SIG_A, ctxSlot, nullptr));
+    ss.emit(SIG_A, Arg::Int(3)); ss.update();
+    CHECK(cntA == 1 && lastArg == -999);             // only the plain slot was left
+#if SS_ENABLE_CONSTRAINTS
+    resetGlobals(); SignalSlot c; c.connect(SIG_A, slotA);
+    g_condOK = true;
+    c.setSignalConstraints(SIG_A, 100, condFn);      // throttle and condition in one call
+    c.emit(SIG_A); c.update();
+    g_millis = 50;  c.emit(SIG_A); c.update(); CHECK(cntA == 1);    // throttled
+    g_condOK = false;
+    g_millis = 200; c.emit(SIG_A); c.update(); CHECK(cntA == 1);    // condition false
+    g_condOK = true; c.emit(SIG_A); c.update(); CHECK(cntA == 2);
+#endif
+#if SS_ENABLE_DEPENDENCIES
+    resetGlobals(); SignalSlot d;
+    d.addEventDependency(SIG_B, SIG_A);
+    CHECK(!d.areDependenciesMet(SIG_B));
+    d.satisfyDependency(SIG_A);
+    CHECK(d.areDependenciesMet(SIG_B));
+    CHECK(d.areDependenciesMet(SIG_C));              // no dependencies at all: met
+#endif
+#if SS_ENABLE_RECORDING
+    resetGlobals(); SignalSlot r; r.connect(SIG_A, slotA);
+    r.startRecording(); r.emit(SIG_A); r.update(); r.stopRecording();
+    CHECK(r.getRecordingCount() == 1);
+    r.clearRecording();
+    CHECK(r.getRecordingCount() == 0 && !r.isRecording() && !r.startPlayback());
+#endif
+}
+
 void run_stress_tests();
 
 int main() {
@@ -1134,6 +1171,7 @@ int main() {
     test_enum_class();
     test_ms_until_next();
     test_peaks();
+    test_remaining_calls();
     run_stress_tests();
     printf("\n%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

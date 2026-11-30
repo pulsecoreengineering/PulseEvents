@@ -657,6 +657,8 @@ Every function is described in `src/SignalSlot.h`. The examples are listed under
 - `make -C test` builds and runs the tests on your computer with AddressSanitizer and UBSan.
 - `bash test/matrix.sh` runs them once per preset and once with each feature turned off, and
   checks that a sketch built with different settings than the library fails to link.
+- `bash test/coverage.sh` shows how much of `src/SignalSlot.cpp` the tests run (99.8 %) and lists
+  every line they do not; it fails below 97 %.
 - `bash test/examples.sh` runs every example on your computer with simulated keys and pins, and
   checks that each prints what its comment says.
 - `bash test/avr/measure.sh <mcu> <label> [-D...]` measures RAM and flash with avr-gcc.

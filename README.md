@@ -9,7 +9,7 @@ It also has ready-made rules for jobs people usually write by hand: ignore butto
 how often something can run, do something later or every few seconds, and "only allow B after A".
 
 It never uses `new` or `malloc`, and it fits on an Arduino Uno: with the default settings it
-takes 448 bytes of RAM, and from about 2.9 KB of flash for a small sketch to 5.3 KB when every
+takes 449 bytes of RAM, and from about 2.8 KB of flash for a small sketch to 5.3 KB when every
 default feature is in use.
 
 ## Status
@@ -19,9 +19,12 @@ This is version 1.0.0, the first release.
 - Every change is compiled for Arduino Uno, Mega 2560, Nano Every, ESP32, ESP8266 and Raspberry
   Pi Pico.
 - The tests run on a computer in 19 different settings, with memory error checking turned on.
-  With every default feature on that is 337 checks, including a randomized stress test.
+  With every default feature on that is 337 checks, including a randomized stress test. Each
+  example is also run there, with simulated key presses and button presses.
 - It has not been run on real boards yet. The SelfTest example checks it on your board in about
   10 seconds (see [Check it on your board](#check-it-on-your-board)).
+
+What each version contains is listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Install
 
@@ -408,6 +411,28 @@ void loop() {
 An interrupt can still emit while the board sleeps, as long as the sleep mode you chose wakes on
 that interrupt. `update()` runs straight after waking, so the event is handled.
 
+## Examples
+
+The examples follow the steps above. Open them under **File > Examples > SignalSlot**. All of them
+except Buttons need no wiring: you type a letter in the Serial Monitor (115200 baud) to make
+things happen.
+
+| Example | What it shows |
+|---|---|
+| FirstSketch | The four parts of every sketch: name, bus, connect, emit. |
+| Blink | Repeating and one-time schedules, and stopping one. |
+| Buttons | Click, long press and double click from one button (button between pin 2 and GND). |
+| Rules | Throttle, condition and debounce, and counting blocked events. |
+| Dependencies | "Run only after homing", with a time limit and a reset. |
+| Watchdog | A limit switch that must report in time, and a sensor heartbeat. Uses an enum class. |
+| Chains | One event starting a timed sequence. Off on the Uno: it says how to turn chains on. |
+| Recording | Recording events and playing them back at normal or double speed. Off on the Uno. |
+| LowPower | Sleeping between events with `msUntilNext()`. |
+| Diagnostics | The problem callback, names in flash, `printSystemState()` and the peaks. |
+| Basic | A small machine with sensors, controlled over Serial. |
+| IsrButton | A button on an interrupt, debounced, calling a method of an object. |
+| SelfTest | Checks the library on your board (next section). |
+
 ## Check it on your board
 
 The SelfTest example checks SignalSlot on the board you upload it to.
@@ -488,14 +513,14 @@ SignalSlot picks its sizes from the board, so most sketches need no settings at 
 
 | Preset | Chosen for | Signals | Slots | Queue | Schedules | Watchdogs | Inputs | RAM | Flash |
 |---|---|---|---|---|---|---|---|---|---|
-| TINY | AVR with up to 2.5 KB RAM: Uno, Nano, Pro Mini, Leonardo, ATtiny | 8 | 12 | 6 | 4 | 2 | 2 | 448 B | 5.3 KB |
-| SMALL | AVR with up to 8 KB RAM: Mega 2560, Nano Every | 16 | 32 | 16 | 8 | 4 | 4 | 1,337 B | 7.0 KB |
-| LARGE | ESP32, ESP8266, Pico and other 32-bit boards, bigger AVR | 32 | 64 | 32 | 16 | 8 | 8 | 3,756 B on Cortex-M | not measured |
+| TINY | AVR with up to 2.5 KB RAM: Uno, Nano, Pro Mini, Leonardo, ATtiny | 8 | 12 | 6 | 4 | 2 | 2 | 449 B | 5.3 KB |
+| SMALL | AVR with up to 8 KB RAM: Mega 2560, Nano Every | 16 | 32 | 16 | 8 | 4 | 4 | 1,339 B | 6.9 KB |
+| LARGE | ESP32, ESP8266, Pico and other 32-bit boards, bigger AVR | 32 | 64 | 32 | 16 | 8 | 8 | 3,760 B on Cortex-M | not measured |
 
 RAM is the size of the `SignalSlot` object. Flash is for a small test program that uses every
 feature of the preset, a button included, built the way the Arduino IDE builds it (avr-gcc 7.3,
 `-Os`, LTO). Features you never call are left out of the build: a sketch that only connects and
-emits needs about 2.9 KB on an Uno.
+emits needs about 2.8 KB on an Uno.
 
 On TINY, chains, recording, performance stats, the slow-slot watch and hooks are off. SMALL has
 everything except performance stats. LARGE has everything. Watchdogs and inputs are on in all
@@ -510,7 +535,7 @@ three, and the 8-byte payload is off in all three. On the Uno, each feature cost
 | Schedules | 61 B | yes |
 | Throttle and condition | 80 B | yes |
 | Watchdogs | 25 B | yes |
-| Buttons and watched pins | 35 B | yes |
+| Buttons and watched pins | 36 B | yes |
 | Chains | 23 B | no |
 | Recording | 88 B | no |
 | Performance stats | 49 B | no |
@@ -518,7 +543,7 @@ three, and the 8-byte payload is off in all three. On the Uno, each feature cost
 | Hooks | 4 B | no |
 | 8-byte payload | 52 B | no |
 
-With every feature but the 8-byte payload turned on, an Uno uses 620 B. On a chip with 1 KB of RAM or less (ATtiny85,
+With every feature but the 8-byte payload turned on, an Uno uses 622 B. On a chip with 1 KB of RAM or less (ATtiny85,
 ATmega8), even TINY takes a large share, so turn off what you do not need.
 
 ### Finding the right sizes
@@ -615,16 +640,20 @@ detects this and stops the build with a link error naming `SignalSlot_settings_d
 | Checks | `setDiagnosticsCallback`, `setNameResolver`, `queuedEvents`, `droppedEvents`, `peakQueued`, `peakSlots`, `peakScheduled`, `resetPeaks`, `printSystemState`, `getFreeRAM`, `setSlowSlotThreshold`, `wasSlowSlotDetected`, `getLastSlowSlot`, `enablePerformanceMonitoring`, `getStats` |
 | Other | `begin` (does nothing, there for habit), `reset` |
 
-Every function is described in `src/SignalSlot.h`. The examples are Basic (a small machine with
-sensors, controlled over Serial), IsrButton (a button on an interrupt, debounced, calling a method
-of an object) and SelfTest.
+Every function is described in `src/SignalSlot.h`. The examples are listed under
+[Examples](#examples).
 
 ## For contributors
 
 - `make -C test` builds and runs the tests on your computer with AddressSanitizer and UBSan.
 - `bash test/matrix.sh` runs them once per preset and once with each feature turned off, and
   checks that a sketch built with different settings than the library fails to link.
+- `bash test/examples.sh` runs every example on your computer with simulated keys and pins, and
+  checks that each prints what its comment says.
 - `bash test/avr/measure.sh <mcu> <label> [-D...]` measures RAM and flash with avr-gcc.
+- Version numbers live in `library.properties` and `library.json`, which must match, and each
+  version needs an entry in `CHANGELOG.md`. CI checks both, and that a release tag such as
+  `v1.0.0` matches them. It also runs `arduino-lint` with the Library Manager rules.
 - Every warning is an error. The library also builds with `-Wconversion`.
 - CI (`.github/workflows/ci.yml`) runs all of the above and compiles every example for the six
   boards listed under [Status](#status).

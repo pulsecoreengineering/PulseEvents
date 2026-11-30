@@ -25,4 +25,5 @@ First release.
   with other settings than the library fails to link instead of corrupting memory.
 - Tested on a computer in 19 settings combinations with AddressSanitizer and UBSan, each example
   run there with simulated input, and every example built for Arduino Uno, Mega 2560, Nano Every,
-  ESP32, ESP8266 and Raspberry Pi Pico. Not yet run on physical hardware.
+  ESP32, ESP8266 and Raspberry Pi Pico. On hardware, SelfTest passed all 11 checks on a classic
+  ESP32, the interrupt test included; it has not been run on other physical boards yet.

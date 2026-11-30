@@ -21,8 +21,11 @@ This is version 1.0.0, the first release.
 - The tests run on a computer in 19 different settings, with memory error checking turned on.
   With every default feature on that is 337 checks, including a randomized stress test. Each
   example is also run there, with simulated key presses and button presses.
-- It has not been run on real boards yet. The SelfTest example checks it on your board in about
-  10 seconds (see [Check it on your board](#check-it-on-your-board)).
+- On real hardware it has passed SelfTest on a classic ESP32 (an ESP32-S board), all 11 checks.
+  In the interrupt test, 6,000 interrupts arrived while the main loop sent 159,712 events into
+  the same queue, and every event was delivered once, in order. It has not been run on an AVR
+  board (Uno, Mega, Nano Every), an ESP8266 or a Pico yet. SelfTest checks it on your board in
+  about 10 seconds (see [Check it on your board](#check-it-on-your-board)).
 
 What each version contains is listed in [CHANGELOG.md](CHANGELOG.md).
 

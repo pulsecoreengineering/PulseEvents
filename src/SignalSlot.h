@@ -53,8 +53,21 @@ union Arg {
     float       f;
     const char* s;
     void*       p;
-
+#if SS_ENABLE_WIDE_ARG
+    // 8-byte payload (SS_ENABLE_WIDE_ARG): every queued event, schedule and
+    // debounce entry grows by 4 bytes on 32-bit and AVR boards.
+    int64_t     l;
+    uint64_t    ul;
+    double      d;                         // on AVR a double is 4 bytes, like float
+    struct { int32_t x, y; } xy;
+    Arg() : ul(0) {}
+    static Arg Long(int64_t v)            { Arg a; a.l = v; return a; }
+    static Arg ULong(uint64_t v)          { Arg a; a.ul = v; return a; }
+    static Arg Double(double v)           { Arg a; a.d = v; return a; }
+    static Arg Pair(int32_t x, int32_t y) { Arg a; a.xy.x = x; a.xy.y = y; return a; }
+#else
     Arg() : u(0) {}
+#endif
     static Arg Int(int32_t v)      { Arg a; a.i = v; return a; }
     static Arg Uint(uint32_t v)    { Arg a; a.u = v; return a; }
     static Arg Float(float v)      { Arg a; a.f = v; return a; }

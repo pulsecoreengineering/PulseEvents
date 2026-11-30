@@ -51,13 +51,13 @@
 // exists only for the settings this file was compiled with, so a sketch built
 // with other settings fails to link.
 template <int A, int B, int C, int D, int E, int F, int G, int H, int I, int J, int K, int L,
-          int M, int N, int O, int P, int Q, int R, int S, int T, int U, int V, int W>
+          int M, int N, int O, int P, int Q, int R, int S, int T, int U, int V, int W, int X>
 void SignalSlot_settings_differ_from_library<A, B, C, D, E, F, G, H, I, J, K, L,
-                                             M, N, O, P, Q, R, S, T, U, V, W>::check() {}
+                                             M, N, O, P, Q, R, S, T, U, V, W, X>::check() {}
 template struct SignalSlot_settings_differ_from_library<
     SS_ENABLE_PRIORITIES, SS_ENABLE_CONSTRAINTS, SS_ENABLE_DEBOUNCING, SS_ENABLE_DEPENDENCIES,
     SS_ENABLE_SCHEDULING, SS_ENABLE_CHAINS, SS_ENABLE_RECORDING, SS_ENABLE_PERFORMANCE,
-    SS_ENABLE_SLOW_WATCH, SS_ENABLE_HOOKS, SS_ENABLE_WATCHDOGS, SS_ENABLE_INPUTS,
+    SS_ENABLE_SLOW_WATCH, SS_ENABLE_HOOKS, SS_ENABLE_WATCHDOGS, SS_ENABLE_INPUTS, SS_ENABLE_WIDE_ARG,
     SS_MAX_SIGNALS, SS_MAX_SLOTS, SS_QUEUE_SIZE, SS_MAX_SCHEDULED, SS_MAX_DEBOUNCE,
     SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING, SS_MAX_WATCHDOGS, SS_MAX_INPUTS>;
 

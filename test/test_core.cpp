@@ -938,6 +938,40 @@ static void test_inputs() {
 #endif
 }
 
+#if SS_ENABLE_WIDE_ARG
+static Arg lastWide;
+static void wideSlot(Arg a) { lastWide = a; cntA++; }
+#endif
+
+static void test_wide_arg() {
+    printf("8-byte payload (SS_ENABLE_WIDE_ARG)\n");
+#if SS_ENABLE_WIDE_ARG
+    resetGlobals(); SignalSlot ss; ss.connect(SIG_A, wideSlot);
+    CHECK(sizeof(Arg) == 8);
+    CHECK(Arg().ul == 0);                            // all 8 bytes start at zero
+    ss.emit(SIG_A, Arg::Pair(-7, 123456)); ss.update();
+    CHECK(lastWide.xy.x == -7 && lastWide.xy.y == 123456);
+    ss.emitFromISR(SIG_A, Arg::Long(-1234567890123LL)); ss.update();
+    CHECK(lastWide.l == -1234567890123LL);
+    ss.emit(SIG_A, Arg::ULong(0xFEDCBA9876543210ULL)); ss.update();
+    CHECK(lastWide.ul == 0xFEDCBA9876543210ULL);
+    ss.emit(SIG_A, Arg::Double(2.718281828)); ss.update();
+    CHECK(lastWide.d == 2.718281828);
+#if SS_ENABLE_SCHEDULING
+    ss.schedule(SIG_A, 10, Arg::Pair(1, 2)); advance(ss, 10);
+    CHECK(lastWide.xy.x == 1 && lastWide.xy.y == 2);   // a schedule keeps all 8 bytes
+#endif
+#if SS_ENABLE_DEBOUNCING
+    ss.setDebounce(SIG_A, 5);
+    ss.emit(SIG_A, Arg::Long(42)); ss.emit(SIG_A, Arg::Long(1LL << 40)); ss.update();
+    advance(ss, 5);
+    CHECK(lastWide.l == (1LL << 40));                // so does a debounce
+#endif
+#else
+    SKIPPED("wide payload");
+#endif
+}
+
 static void test_peaks() {
     printf("usage peaks\n");
     resetGlobals(); SignalSlot ss;
@@ -993,6 +1027,7 @@ int main() {
     test_latest_only();
     test_inputs();
     test_watchdogs();
+    test_wide_arg();
     test_ms_until_next();
     test_peaks();
     run_stress_tests();

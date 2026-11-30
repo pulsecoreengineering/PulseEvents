@@ -23,6 +23,8 @@ configs=(
   "-DSS_ENABLE_HOOKS=0"
   "-DSS_ENABLE_WATCHDOGS=0"
   "-DSS_ENABLE_INPUTS=0"
+  "-DSS_ENABLE_WIDE_ARG=1"                              # off by default, so turn it on here
+  "-DSS_PRESET_TINY -DSS_ENABLE_WIDE_ARG=1"
   "$(echo $OFF)"                                        # core only
 )
 failed=0

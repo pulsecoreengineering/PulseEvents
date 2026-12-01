@@ -16,8 +16,11 @@ const uint8_t LED_PIN = LED_BUILTIN;
 const uint8_t LED_PIN = 13;              // this board has no LED_BUILTIN: use your LED's pin
 #endif
 
-// 1. Give each event a name. SIG_COUNT at the end tells you how many there are.
+// 1. Give each event a name. SIG_COUNT is not an event: it stays last, so it
+//    equals the number of events, and the line below it stops the build if
+//    there are more than this board allows (8 on an Uno).
 enum Sig : SignalId { SIG_TOGGLE, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
 
 // 2. Create the event bus. One is enough for the whole sketch.
 SignalSlot ss;

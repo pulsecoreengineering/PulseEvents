@@ -64,8 +64,9 @@ This sketch needs no wiring. It toggles the board's LED when you type `t` in the
 ```cpp
 #include <SignalSlot.h>
 
-// 1. Give each event a name. SIG_COUNT at the end tells you how many there are.
+// 1. Give each event a name. SIG_COUNT stays last (see below the sketch).
 enum Sig : SignalId { SIG_TOGGLE, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
 
 // 2. Create the event bus. One is enough for the whole sketch.
 SignalSlot ss;
@@ -99,10 +100,20 @@ an event does not need to know what should happen next. Later you can connect mo
 `SIG_TOGGLE`, add a rule to it, or emit it from a timer or an interrupt, and the code above stays
 the same.
 
-If you prefer a scoped enum, that works the same way, with no casts:
+SIG_COUNT is not an event. The compiler numbers the names in an `enum` from 0, so the name at the
+end gets the number of names before it: here SIG_TOGGLE is 0 and SIG_COUNT is 1, the number of
+signals. Keep it last when you add signals. The `static_assert` line uses it to stop the build if
+the sketch has more signals than the board allows (8 on an Uno, see
+[Settings](#settings-and-memory)). Without that line the sketch would compile, but `connect()`
+would fail for the extra signals and they would never fire. The examples and the snippets below
+all end their `enum` with SIG_COUNT for this reason.
+
+If you prefer a scoped enum, that works the same way, and `connect()` and `emit()` need no casts.
+Only the check does, because an enum class value does not turn into a number by itself:
 
 ```cpp
 enum class Sig : SignalId { Toggle, Count };
+static_assert((int)Sig::Count <= SS_MAX_SIGNALS, "more signals than this board allows");
 
 ss.connect(Sig::Toggle, toggleLed);
 ss.emit(Sig::Toggle);
@@ -610,7 +621,7 @@ Board makers print pin names differently: GPIO 18 can appear as 18, D18, IO18, P
 | Nothing happens | `ss.update()` is missing from `loop()`, or something in `loop()` blocks, such as a long `delay()`. |
 | Some events are lost | The queue was full. Check `ss.droppedEvents()`, call `update()` more often, or make `SS_QUEUE_SIZE` bigger. |
 | A signal never fires | A rule blocked it. `ss.traceTo(Serial)` shows which one, and `ss.getBlockedCount(SIG_X)` how many times. |
-| `connect()` returns 0 | All slots are used (`SS_MAX_SLOTS`), or the signal number is too big (`SS_MAX_SIGNALS`, 8 on an Uno). |
+| `connect()` returns 0 | All slots are used (`SS_MAX_SLOTS`), or the signal number is too big (`SS_MAX_SIGNALS`, 8 on an Uno). The `static_assert` line from [Your first sketch](#your-first-sketch) catches the second when compiling. |
 | Link error `SignalSlot_settings_differ_from_library<...>` | A setting was `#define`d in the sketch. See [Settings](#settings-and-memory). |
 
 To see what happens, turn on the trace. It prints a line for every event: the time, the signal,

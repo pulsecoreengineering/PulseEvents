@@ -16,6 +16,7 @@ const uint8_t LED_PIN = 13;              // this board has no LED_BUILTIN: use y
 #endif
 
 enum Sig : SignalId { SIG_BLINK, SIG_STOP_BLINKING, SIG_REPORT, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
 
 SignalSlot ss;
 SchedHandle blinking;                    // remembers the blink timer so it can be stopped

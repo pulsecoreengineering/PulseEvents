@@ -16,6 +16,7 @@
 #include <SignalSlot.h>
 
 enum class Sig : SignalId { ValveOpen, ValveIsOpen, SensorData, Fault, Count };
+static_assert((int)Sig::Count <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
 
 SignalSlot ss;
 SchedHandle sensor = SS_INVALID_HANDLE;

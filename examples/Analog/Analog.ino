@@ -20,6 +20,7 @@ const uint8_t LED_PIN = 13;              // this board has no LED_BUILTIN: use y
 const uint8_t KNOB_PIN = A0;
 
 enum Sig : SignalId { SIG_HIGH, SIG_LOW, SIG_KNOB, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
 
 SignalSlot ss;
 

@@ -33,6 +33,8 @@ written for 1.0 work unchanged.
   3,960 B on 32-bit boards (3,760 B).
 - STM32: every example is built for the STM32F411RC in CI, `setPressedLevel()` uses the STM32's
   internal pull-down, and SelfTest uses PA6 and PA7 for its interrupt wire.
+- Every example checks when compiling that its signals fit the board (`static_assert` on the
+  `SIG_COUNT` at the end of its `enum`), and the README explains what `SIG_COUNT` is for.
 - New examples Analog, Encoder and Sensor. Blink uses `every()` and `after()`, and Diagnostics
   reads its keys with `onKey()` and can turn the trace on.
 - 532 checks in 21 settings combinations, 99.7 % of the library's lines run by the tests.

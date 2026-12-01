@@ -13,7 +13,7 @@ enum Sig : SignalId {
     SIG_READ_TEMP, SIG_READ_HUM, SIG_SHOW_TEMP, SIG_SHOW_HUM,
     SIG_COUNT
 };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "raise SS_MAX_SIGNALS (see SignalSlotConfig.h)");
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
 
 SignalSlot ss;
 

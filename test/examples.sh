@@ -40,6 +40,9 @@ run Encoder     3000  "{100,'+',0,0},{200,'+',0,0},{300,'-',0,0},{400,0,2,0},{40
                       "Value: 50" "Value: 52" "Value: 51" "Value: 0" "Value: 1" "Value: 3"
 run Sensor      6000  "{0,1,A0,0},{2500,1,A0,640},{3500,'?',0,0}" \
                       "Reading changed to 0" "Reading changed to 10" "Last reading 10, changed 500 ms ago"
+run DHT22       5100  "{0,0,0,0}" "temperature: 23.40" "humidity: 45.00"
+CONFIG=-DDHT_FAIL run DHT22 11000 "{0,0,0,0}" "DHT22: no answer this time" "DHT22: no reading for 10 s, check the wiring"
+run SHT31       2100  "{0,0,0,0}" "temperature: 25.00" "humidity: 50.00"
 run SignalCount 4100  "{2500,'r',0,0}" "Signals used: 3 of 32" "Blinks so far: 4" "Count reset." "Blinks so far: 3"
 run Settings    100   "{50,'p',0,0}" "Settings file: none found, using the defaults" "Preset: LARGE" \
                       "SS_MAX_SIGNALS: 32" "SS_ENABLE_PERFORMANCE: on" "SS_ENABLE_WIDE_ARG: off" "bytes of RAM."
@@ -49,6 +52,8 @@ CONFIG=-DSS_PRESET_TINY run Encoder     3000 "{100,'+',0,0},{400,0,2,0},{402,0,3
                       "Value: 51" "Value: 52" "Value: 53" "Value: 55"
 CONFIG=-DSS_PRESET_TINY run Diagnostics 3000 "{300,'p',0,0},{400,'t',0,0}" "Trace on" "1000 ms  tick (0)"
 CONFIG=-DSS_PRESET_TINY run Settings    100 "{0,0,0,0}" "Preset: TINY" "SS_MAX_SIGNALS: 8" "SS_ENABLE_CHAINS: off"
+CONFIG=-DSS_PRESET_TINY run DHT22       5100 "{0,0,0,0}" "temperature: 23.40" "humidity: 45.00"
+CONFIG=-DSS_PRESET_TINY run SHT31       2100 "{0,0,0,0}" "temperature: 25.00" "humidity: 50.00"
 CONFIG=-DSS_PRESET_TINY run Sensor      3000 "{0,1,A0,640},{1500,'?',0,0}" "Reading changed to 10" "changed 500 ms ago"
 CONFIG=-DSS_PRESET_TINY run Chains    100 "{0,0,0,0}" "Chains are turned off on this board"
 CONFIG=-DSS_PRESET_TINY run Recording 100 "{0,0,0,0}" "Recording is turned off on this board"

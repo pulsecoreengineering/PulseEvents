@@ -4,6 +4,15 @@
 #include <Arduino.h>
 #include <stdio.h>
 uint32_t g_millis, g_micros_step; uint8_t g_pinLevel[64], g_pinMode[64]; uint16_t g_analogLevel[64]; MockSerial Serial;
+// Stand-ins for the sensor libraries the DHT22 and SHT31 examples use
+#include <DHT.h>
+#include <Wire.h>
+#ifdef DHT_FAIL
+float g_dhtTemp = NAN;                                       // the sensor never answers
+#else
+float g_dhtTemp = 23.4f;
+#endif
+TwoWire Wire;
 #include EXAMPLE
 struct Step { uint32_t at; char key; int pin; int level; };   // key 0: set pin to level, 1: analog pin
 static void apply(const Step& st) {

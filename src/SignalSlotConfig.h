@@ -77,6 +77,9 @@
   #define SS_DEF_WATCHDOGS       1
   #define SS_DEF_INPUTS          1
   #define SS_DEF_TRACE           1
+  #define SS_DEF_URGENT          0
+  #define SS_DEF_SEQUENCES       0
+  #define SS_DEF_COMMANDS        0
 
   #if defined(__AVR__) && defined(RAMSTART) && defined(RAMEND) && (RAMEND - RAMSTART + 1) <= 1024
     // 1 KB of RAM or less (ATtiny85, ATtiny84, ATmega8): smaller pools and no
@@ -94,6 +97,10 @@
     #define SS_DEF_MAX_WATCHDOGS      1
     #define SS_DEF_MAX_INPUTS         2
     #define SS_DEF_MAX_KEYS           2
+    #define SS_DEF_URGENT_QUEUE_SIZE  2
+    #define SS_DEF_MAX_SEQUENCES      2
+    #define SS_DEF_MAX_COMMANDS       4
+    #define SS_DEF_COMMAND_LINE       16
   #else
     #define SS_DEF_LAST_FIRED      1
     #define SS_DEF_MAX_SIGNALS        8
@@ -108,6 +115,10 @@
     #define SS_DEF_MAX_WATCHDOGS      2
     #define SS_DEF_MAX_INPUTS         3
     #define SS_DEF_MAX_KEYS           4
+    #define SS_DEF_URGENT_QUEUE_SIZE  2
+    #define SS_DEF_MAX_SEQUENCES      2
+    #define SS_DEF_MAX_COMMANDS       4
+    #define SS_DEF_COMMAND_LINE       32
   #endif
 #elif defined(SS_PRESET_SMALL)
   #define SS_DEF_PRIORITIES      1
@@ -123,6 +134,9 @@
   #define SS_DEF_WATCHDOGS       1
   #define SS_DEF_INPUTS          1
   #define SS_DEF_TRACE           1
+  #define SS_DEF_URGENT          1
+  #define SS_DEF_SEQUENCES       1
+  #define SS_DEF_COMMANDS        1
   #define SS_DEF_LAST_FIRED      1
 
   #define SS_DEF_MAX_SIGNALS        16
@@ -137,6 +151,10 @@
   #define SS_DEF_MAX_WATCHDOGS      4
   #define SS_DEF_MAX_INPUTS         4
   #define SS_DEF_MAX_KEYS           8
+  #define SS_DEF_URGENT_QUEUE_SIZE  4
+  #define SS_DEF_MAX_SEQUENCES      4
+  #define SS_DEF_MAX_COMMANDS       8
+  #define SS_DEF_COMMAND_LINE       64
 #else // SS_PRESET_LARGE
   #define SS_DEF_PRIORITIES      1
   #define SS_DEF_CONSTRAINTS     1
@@ -151,6 +169,9 @@
   #define SS_DEF_WATCHDOGS       1
   #define SS_DEF_INPUTS          1
   #define SS_DEF_TRACE           1
+  #define SS_DEF_URGENT          1
+  #define SS_DEF_SEQUENCES       1
+  #define SS_DEF_COMMANDS        1
   #define SS_DEF_LAST_FIRED      1
 
   #define SS_DEF_MAX_SIGNALS        32
@@ -165,6 +186,10 @@
   #define SS_DEF_MAX_WATCHDOGS      8
   #define SS_DEF_MAX_INPUTS         8
   #define SS_DEF_MAX_KEYS           16
+  #define SS_DEF_URGENT_QUEUE_SIZE  4
+  #define SS_DEF_MAX_SEQUENCES      8
+  #define SS_DEF_MAX_COMMANDS       16
+  #define SS_DEF_COMMAND_LINE       96
 #endif
 
 // ---------------------------------------------------------------
@@ -212,6 +237,19 @@
 #ifndef SS_ENABLE_LAST_FIRED
   #define SS_ENABLE_LAST_FIRED   SS_DEF_LAST_FIRED    // msSince(), lastValue(), setChangesOnly()
 #endif
+#ifndef SS_ENABLE_URGENT
+  #define SS_ENABLE_URGENT       SS_DEF_URGENT        // setUrgent(): a separate queue handled first
+#endif
+#ifndef SS_ENABLE_SEQUENCES
+  #define SS_ENABLE_SEQUENCES    SS_DEF_SEQUENCES     // steps that wait for signals or time
+#endif
+#ifndef SS_ENABLE_COMMANDS                           // onCommand(): line commands with arguments
+  #if SS_DEF_COMMANDS && SS_ENABLE_INPUTS            // they share the key reader, so off with the inputs
+    #define SS_ENABLE_COMMANDS   1
+  #else
+    #define SS_ENABLE_COMMANDS   0
+  #endif
+#endif
 #ifndef SS_ENABLE_WATCHDOGS
   #define SS_ENABLE_WATCHDOGS    SS_DEF_WATCHDOGS     // "B must follow A within N ms"
 #endif
@@ -252,6 +290,21 @@
 #ifndef SS_MAX_KEYS
   #define SS_MAX_KEYS          SS_DEF_MAX_KEYS         // keys mapped with onKey()
 #endif
+#ifndef SS_URGENT_QUEUE_SIZE
+  #define SS_URGENT_QUEUE_SIZE SS_DEF_URGENT_QUEUE_SIZE   // urgent events waiting at once
+#endif
+#ifndef SS_MAX_SEQUENCES
+  #define SS_MAX_SEQUENCES     SS_DEF_MAX_SEQUENCES    // sequences started at least once
+#endif
+#ifndef SS_SEQ_MAX_WAIT
+  #define SS_SEQ_MAX_WAIT      4                       // signals one SS_AWAIT can name
+#endif
+#ifndef SS_MAX_COMMANDS
+  #define SS_MAX_COMMANDS      SS_DEF_MAX_COMMANDS     // commands registered with onCommand()
+#endif
+#ifndef SS_COMMAND_LINE
+  #define SS_COMMAND_LINE      SS_DEF_COMMAND_LINE     // longest command line, in characters
+#endif
 #ifndef SS_INPUT_POLL_MS
   #define SS_INPUT_POLL_MS     10                      // analog read interval; msUntilNext() cap with inputs
 #endif
@@ -290,6 +343,18 @@
 #if SS_MAX_INPUTS < 1 || SS_MAX_KEYS < 1
   #error "SS_MAX_INPUTS and SS_MAX_KEYS must be at least 1 (turn inputs off with SS_ENABLE_INPUTS 0)"
 #endif
+#if SS_URGENT_QUEUE_SIZE < 1 || SS_URGENT_QUEUE_SIZE > 250 || SS_MAX_SEQUENCES < 1 || SS_MAX_SEQUENCES > 250
+  #error "SS_URGENT_QUEUE_SIZE and SS_MAX_SEQUENCES must be 1..250"
+#endif
+#if SS_SEQ_MAX_WAIT < 1 || SS_SEQ_MAX_WAIT > 8
+  #error "SS_SEQ_MAX_WAIT must be 1..8"
+#endif
+#if SS_MAX_COMMANDS < 1 || SS_MAX_COMMANDS > 250 || SS_COMMAND_LINE < 8 || SS_COMMAND_LINE > 250
+  #error "SS_MAX_COMMANDS must be 1..250 and SS_COMMAND_LINE 8..250"
+#endif
+#if SS_ENABLE_COMMANDS && !SS_ENABLE_INPUTS
+  #error "SS_ENABLE_COMMANDS needs SS_ENABLE_INPUTS (commands share the key reader)"
+#endif
 #if SS_INPUT_POLL_MS < 1 || SS_INPUT_POLL_MS > 60000
   #error "SS_INPUT_POLL_MS must be 1..60000"
 #endif
@@ -316,10 +381,10 @@
 // sketches with comments kept, which breaks token pasting.)
 template <int Priorities, int Constraints, int Debouncing, int Dependencies, int Scheduling,
           int Chains, int Recording, int Performance, int SlowWatch, int Hooks, int Watchdogs, int Inputs, int WideArg,
-          int Trace, int LastFired,
+          int Trace, int LastFired, int Urgent, int Sequences, int Commands,
           int MaxSignals, int MaxSlots, int QueueSize, int MaxScheduled, int MaxDebounce,
           int MaxDependencies, int MaxChains, int MaxChainLen, int MaxRecording, int MaxWatchdogs, int MaxInputs,
-          int MaxKeys>
+          int MaxKeys, int UrgentQueueSize, int MaxSequences, int SeqMaxWait, int MaxCommands, int CommandLine>
 struct SignalSlot_settings_differ_from_library {
     static void check();
 };
@@ -327,9 +392,9 @@ typedef SignalSlot_settings_differ_from_library<
     SS_ENABLE_PRIORITIES, SS_ENABLE_CONSTRAINTS, SS_ENABLE_DEBOUNCING, SS_ENABLE_DEPENDENCIES,
     SS_ENABLE_SCHEDULING, SS_ENABLE_CHAINS, SS_ENABLE_RECORDING, SS_ENABLE_PERFORMANCE,
     SS_ENABLE_SLOW_WATCH, SS_ENABLE_HOOKS, SS_ENABLE_WATCHDOGS, SS_ENABLE_INPUTS, SS_ENABLE_WIDE_ARG,
-    SS_ENABLE_TRACE, SS_ENABLE_LAST_FIRED,
+    SS_ENABLE_TRACE, SS_ENABLE_LAST_FIRED, SS_ENABLE_URGENT, SS_ENABLE_SEQUENCES, SS_ENABLE_COMMANDS,
     SS_MAX_SIGNALS, SS_MAX_SLOTS, SS_QUEUE_SIZE, SS_MAX_SCHEDULED, SS_MAX_DEBOUNCE,
     SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING, SS_MAX_WATCHDOGS, SS_MAX_INPUTS,
-    SS_MAX_KEYS> SSSettingsCheck;
+    SS_MAX_KEYS, SS_URGENT_QUEUE_SIZE, SS_MAX_SEQUENCES, SS_SEQ_MAX_WAIT, SS_MAX_COMMANDS, SS_COMMAND_LINE> SSSettingsCheck;
 
 #endif // SIGNALSLOT_CONFIG_H

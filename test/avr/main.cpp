@@ -10,6 +10,28 @@ int HardwareSerial::read() { return PINB; }
 int HardwareSerial::peek() { return PINB; }
 HardwareSerial Serial;
 static void a() {}
+#if SS_ENABLE_SEQUENCES
+static void steps(SSSequence& q) {
+    SS_BEGIN(q);
+    SS_AWAIT(q, 100, 0, 1);
+    SS_DELAY(q, 10);
+    SS_END(q);
+}
+static SSSequence seq(steps);
+#endif
+// 8 KB chips (ATtiny85) cannot hold every feature at once: the 1.2 calls are
+// left out of their program, as a real sketch for them would leave most out.
+#if FLASHEND >= 0x3FFF
+  #define SIZE_ALL 1
+#else
+  #define SIZE_ALL 0
+#endif
+#if SIZE_ALL
+static SSChannel<uint32_t, 4> chan;
+#if SS_ENABLE_INPUTS
+static int readPinB(uint8_t p) { return (PINB >> (p & 7)) & 1; }
+#endif
+#endif
 static void b(Arg) {}
 __attribute__((unused)) static bool c() { return true; }   // only rule calls use it
 int main() {
@@ -38,8 +60,26 @@ int main() {
     ss.watchAnalog(5, 0, 800, 1, 700); ss.trackAnalog(5, 1, 10); ss.addEncoder(6, 7, 0);
     ss.onKey(Serial, 'r', 0);
 #endif
-#if SS_ENABLE_SCHEDULING
+#if SS_ENABLE_SCHEDULING && SIZE_ALL
+    SchedHandle h = ss.every(1000, 1); ss.after(500, 0);
+    ss.restart(h); ss.setPeriod(h, 200); if (ss.remaining(h) < 5) ss.repeat(3, 100, 0);
+#elif SS_ENABLE_SCHEDULING
     ss.every(1000, 1); ss.after(500, 0);
+#endif
+#if SS_ENABLE_URGENT
+    ss.setUrgent(0);
+#endif
+#if SS_ENABLE_SEQUENCES
+    ss.startSequence(seq);
+#endif
+#if SS_ENABLE_COMMANDS
+    ss.onCommand(Serial, "go", 1);
+#endif
+#if SIZE_ALL
+#if SS_ENABLE_INPUTS
+    if (PINB & 1) ss.setPinReader(readPinB);
+#endif
+    chan.push(PINB); { uint32_t v; if (chan.pop(v)) ss.emit(0, Arg::Uint(v)); }
 #endif
 #if SS_ENABLE_LAST_FIRED
     ss.setChangesOnly(1);

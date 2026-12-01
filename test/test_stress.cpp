@@ -31,6 +31,24 @@ SignalId anyId() { return (SignalId)rnd(SS_MAX_SIGNALS + 2); }   // includes inv
 uint8_t anyPrio() { return (uint8_t)rnd(10); }
 
 void act(bool inSlot);
+SSChannel<uint32_t, 4> stressChan;
+SSMailbox<uint32_t> stressBox;
+#if SS_ENABLE_SEQUENCES
+// A sequence that waits for random things, forever, and sometimes acts itself.
+void stressSteps(SSSequence& s) {
+    SS_BEGIN(s);
+    for (;;) {
+        SS_AWAIT(s, 1 + rnd(200), anyId(), anyId());
+        if (!quiet && rnd(3) == 0) act(true);
+        SS_AWAIT_ALL(s, 1 + rnd(300), anyId(), anyId());
+        SS_DELAY(s, rnd(50));
+        SS_WAIT_UNTIL(s, rnd(100), rnd(5) == 0);
+        if (rnd(10) == 0) SS_EXIT(s);
+    }
+    SS_END(s);
+}
+SSSequence stressSeqs[2] = { SSSequence(stressSteps), SSSequence(stressSteps) };
+#endif
 void slotPlain()                     { fires++; if (!quiet && rnd(4) == 0) act(true); }
 void slotArg(Arg)                    { fires++; if (!quiet && rnd(4) == 0) act(true); }
 void slotCtx(void*, Arg)             { fires++; if (!quiet && rnd(4) == 0) act(true); }
@@ -38,7 +56,7 @@ void slotAll(void*, SignalId, Arg)   { fires++; }
 __attribute__((unused)) bool coin()  { return rnd(2) == 0; }
 
 void act(bool inSlot) {
-    switch (rnd(22)) {
+    switch (rnd(26)) {
         case 0:  S->emit(anyId(), Arg::Int((int32_t)rnd(1000))); break;
         case 1:  S->emitNow(anyId()); break;
         case 2:  S->emitFromISR(anyId(), Arg::Uint(rnd(1000))); break;
@@ -108,6 +126,34 @@ void act(bool inSlot) {
 #if SS_ENABLE_SCHEDULING
         case 20: handles[rnd(8)] = rnd(2) ? S->every(1 + rnd(300), anyId()) : S->after(rnd(300), anyId()); break;
 #endif
+#if SS_ENABLE_URGENT
+        case 22: S->setUrgent(anyId(), rnd(3) != 0); break;
+#endif
+#if SS_ENABLE_SCHEDULING
+        case 23: switch (rnd(4)) {
+                     case 0:  S->restart(handles[rnd(8)]); break;
+                     case 1:  S->setPeriod(handles[rnd(8)], rnd(300)); break;
+                     case 2:  (void)S->remaining(handles[rnd(8)]); break;
+                     default: handles[rnd(8)] = S->repeat((uint16_t)rnd(5), rnd(200), anyId()); break;
+                 }
+                 break;
+#endif
+#if SS_ENABLE_SEQUENCES
+        case 24: if (rnd(3)) S->startSequence(stressSeqs[rnd(2)]); else S->stopSequence(stressSeqs[rnd(2)]); break;
+#endif
+        case 25: switch (rnd(6)) {
+                     case 0:  stressChan.push(rnd(1000)); break;
+                     case 1:  { uint32_t v; stressChan.pop(v); } break;
+                     case 2:  stressBox.write(rnd(1000)); break;
+                     case 3:  { uint32_t v; stressBox.read(v); } break;
+#if SS_ENABLE_COMMANDS
+                     case 4:  S->onCommand(Serial, rnd(2) ? "ab" : "x", anyId()); break;
+                     default: S->onUnknownCommand(anyId()); break;
+#else
+                     default: stressChan.clear(); break;
+#endif
+                 }
+                 break;
         case 21: switch (rnd(3)) {
 #if SS_ENABLE_LAST_FIRED
                      case 0:  S->setChangesOnly(anyId(), rnd(2) == 0); (void)S->msSince(anyId()); break;
@@ -144,14 +190,20 @@ void run_stress_tests() {
             act(false);
             if (rnd(3) == 0) g_pinLevel[rnd(8)] ^= 1;     // pins bounce and change at random
             if (rnd(4) == 0) g_analogLevel[rnd(8)] = (uint16_t)rnd(1024);
-            if (rnd(8) == 0) Serial.in += "abcx\r"[rnd(5)];   // keys arrive
+            if (rnd(4) == 0) Serial.in += "abcx\r\n 1"[rnd(8)];   // keys and command lines arrive
 #if SS_ENABLE_TRACE
             sink.buf.clear();
 #endif
             g_millis += rnd(20);
             bus.update();
-            if (bus.queuedEvents() > SS_QUEUE_SIZE) overfull++;
-            if (bus.peakQueued() > SS_QUEUE_SIZE || bus.peakQueued() < bus.queuedEvents()) badPeak++;
+#if SS_ENABLE_URGENT
+            uint8_t normal = (uint8_t)(bus.queuedEvents() - bus.queuedUrgent());
+            if (bus.queuedUrgent() > SS_URGENT_QUEUE_SIZE || bus.peakUrgent() > SS_URGENT_QUEUE_SIZE) overfull++;
+#else
+            uint8_t normal = bus.queuedEvents();
+#endif
+            if (normal > SS_QUEUE_SIZE) overfull++;
+            if (bus.peakQueued() > SS_QUEUE_SIZE || bus.peakQueued() < normal) badPeak++;
             if (bus.peakSlots() > SS_MAX_SLOTS) badPeak++;
             if (bus.queuedEvents() && bus.msUntilNext() != 0) badNext++;   // queued means now
         }

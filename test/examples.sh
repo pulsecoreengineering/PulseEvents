@@ -16,7 +16,7 @@ run() {   # name, run_ms, steps, expected output lines...
   if [ $ok = 1 ]; then printf 'ok    %s\n' "$name"; else failed=1; echo "FAIL  $name"; sed 's/^/      | /' <<<"$out" | head -20; fi
   rm -f example_$name build.log
 }
-# steps: {time ms, key typed, pin, level}; a key of 0 sets the pin instead
+# steps: {time ms, key typed, pin, level}; a key of 0 sets the pin instead, 1 the analog pin
 run FirstSketch 100   "{10,'t',0,0},{20,'t',0,0}" "LED on" "LED off"
 run Blink       12000 "{0,0,0,0}" "Running for 2 s" "Running for 10 s" "Stopped blinking."
 run Buttons     3000  "{100,0,2,0},{200,0,2,1},{800,0,2,0},{1800,0,2,1},{2200,0,2,0},{2260,0,2,1},{2320,0,2,0},{2380,0,2,1}" \
@@ -31,9 +31,21 @@ run Chains      6000  "{100,'g',0,0}" "Sequence started." "  valve open" "  pump
 run Recording   6000  "{100,'r',0,0},{200,'a',0,0},{700,'b',0,0},{800,'s',0,0},{1000,'f',0,0}" \
                       "Recorded 2 events." "Playing back at double speed..." "1050 ms: A" "1300 ms: B"
 run LowPower    21000 "{0,0,0,0}" "Slept "
-run Diagnostics 3000  "{100,'f',0,0},{200,'b',0,0},{300,'p',0,0}" \
-                      "Problem 1 (queue full, event dropped)" "Problem 4 (no such signal)" "data: 1 slot(s)" "Peak queue use:"
-# With the Uno's settings, the two examples for features that are off there say so
+run Diagnostics 3000  "{100,'f',0,0},{200,'b',0,0},{300,'p',0,0},{400,'t',0,0},{1500,'t',0,0}" \
+                      "Problem 1 (queue full, event dropped)" "Problem 4 (no such signal)" "data: 1 slot(s)" "Peak queue use:" \
+                      "Trace on" "1000 ms  tick (0)" "trace (116)" "Trace off"
+run Analog      3000  "{0,1,A0,300},{500,1,A0,900},{1500,1,A0,600},{2200,1,A0,100}" \
+                      "Below 512: LED off (300)" "Knob: 300" "Above 768: LED on" "Below 512: LED off (4"
+run Encoder     3000  "{100,'+',0,0},{200,'+',0,0},{300,'-',0,0},{400,0,2,0},{402,0,3,0},{404,0,2,1},{406,0,3,1},{500,'0',0,0},{600,0,5,0},{1300,0,5,1}" \
+                      "Value: 50" "Value: 52" "Value: 51" "Value: 0" "Value: 1" "Value: 3"
+run Sensor      6000  "{0,1,A0,0},{2500,1,A0,640},{3500,'?',0,0}" \
+                      "Reading changed to 0" "Reading changed to 10" "Last reading 10, changed 500 ms ago"
+# With the Uno's settings: the pools are big enough for the examples that use the
+# most inputs and keys, and the two examples for features that are off there say so
+CONFIG=-DSS_PRESET_TINY run Encoder     3000 "{100,'+',0,0},{400,0,2,0},{402,0,3,0},{404,0,2,1},{406,0,3,1},{600,0,5,0},{1300,0,5,1}" \
+                      "Value: 51" "Value: 52" "Value: 53" "Value: 55"
+CONFIG=-DSS_PRESET_TINY run Diagnostics 3000 "{300,'p',0,0},{400,'t',0,0}" "Trace on" "1000 ms  tick (0)"
+CONFIG=-DSS_PRESET_TINY run Sensor      3000 "{0,1,A0,640},{1500,'?',0,0}" "Reading changed to 10" "changed 500 ms ago"
 CONFIG=-DSS_PRESET_TINY run Chains    100 "{0,0,0,0}" "Chains are turned off on this board"
 CONFIG=-DSS_PRESET_TINY run Recording 100 "{0,0,0,0}" "Recording is turned off on this board"
 exit $failed

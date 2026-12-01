@@ -29,6 +29,9 @@ const uint8_t PWM_PIN = 18, IRQ_PIN = 19;    // classic ESP32: DevKit, WROOM, ES
 const uint8_t PWM_PIN = 14, IRQ_PIN = 12;    // D5 -> D6 on most boards
 #elif defined(ARDUINO_ARCH_RP2040)
 const uint8_t PWM_PIN = 15, IRQ_PIN = 14;    // GP15 -> GP14
+#elif defined(ARDUINO_ARCH_STM32)
+const uint8_t PWM_PIN = PA6, IRQ_PIN = PA7;  // STM32F411: PA6 (TIM3 PWM) -> PA7, away from Serial
+#define SELFTEST_PIN_NAMES "PA6 to PA7"      // STM32 pin numbers mean nothing printed
 #else
 const uint8_t PWM_PIN = 9, IRQ_PIN = 2;      // Uno, Nano, Mega, Nano Every
 #endif
@@ -164,8 +167,12 @@ bool jumperPresent() {
 
 void testInterrupts() {
     if (!jumperPresent()) {
+#ifdef SELFTEST_PIN_NAMES
+        Serial.println(F("SKIP  interrupt test: no wire from " SELFTEST_PIN_NAMES));
+#else
         Serial.print(F("SKIP  interrupt test: no wire from pin "));
         Serial.print(PWM_PIN); Serial.print(F(" to pin ")); Serial.println(IRQ_PIN);
+#endif
         return;
     }
     ss.connect(SIG_EDGE, onEdge);

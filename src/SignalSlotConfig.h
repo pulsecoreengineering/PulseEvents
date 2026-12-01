@@ -3,7 +3,8 @@
  *
  * A preset is chosen automatically, or force one with a -D flag. On AVR the
  * choice follows the chip's SRAM size, so unlisted parts still get one that fits:
- *   -DSS_PRESET_TINY     AVR up to 2.5 KB RAM (Uno, Nano, Pro Mini, Leonardo, ATtiny)
+ *   -DSS_PRESET_TINY     AVR up to 2.5 KB RAM (Uno, Nano, Pro Mini, Leonardo, ATtiny);
+ *                        smaller pools on chips with 1 KB or less
  *   -DSS_PRESET_SMALL    AVR up to 8 KB RAM   (Mega 2560, Nano Every, ATmega644)
  *   -DSS_PRESET_LARGE    bigger AVR, ESP32 / ESP8266 / ARM / host tests
  *
@@ -55,18 +56,39 @@
   #define SS_DEF_HOOKS           0
   #define SS_DEF_WATCHDOGS       1
   #define SS_DEF_INPUTS          1
+  #define SS_DEF_TRACE           1
 
-  #define SS_DEF_MAX_SIGNALS        8
-  #define SS_DEF_MAX_SLOTS          12
-  #define SS_DEF_QUEUE_SIZE         6
-  #define SS_DEF_MAX_SCHEDULED      4
-  #define SS_DEF_MAX_DEBOUNCE       3
-  #define SS_DEF_MAX_DEPENDENCIES   4
-  #define SS_DEF_MAX_CHAINS         2
-  #define SS_DEF_MAX_CHAIN_LEN      3
-  #define SS_DEF_MAX_RECORDING      8
-  #define SS_DEF_MAX_WATCHDOGS      2
-  #define SS_DEF_MAX_INPUTS         2
+  #if defined(__AVR__) && defined(RAMSTART) && defined(RAMEND) && (RAMEND - RAMSTART + 1) <= 1024
+    // 1 KB of RAM or less (ATtiny85, ATtiny84, ATmega8): smaller pools and no
+    // last-fired record, so most of the RAM is left for the sketch
+    #define SS_DEF_LAST_FIRED      0
+    #define SS_DEF_MAX_SIGNALS        8
+    #define SS_DEF_MAX_SLOTS          8
+    #define SS_DEF_QUEUE_SIZE         4
+    #define SS_DEF_MAX_SCHEDULED      2
+    #define SS_DEF_MAX_DEBOUNCE       2
+    #define SS_DEF_MAX_DEPENDENCIES   2
+    #define SS_DEF_MAX_CHAINS         1
+    #define SS_DEF_MAX_CHAIN_LEN      3
+    #define SS_DEF_MAX_RECORDING      4
+    #define SS_DEF_MAX_WATCHDOGS      1
+    #define SS_DEF_MAX_INPUTS         2
+    #define SS_DEF_MAX_KEYS           2
+  #else
+    #define SS_DEF_LAST_FIRED      1
+    #define SS_DEF_MAX_SIGNALS        8
+    #define SS_DEF_MAX_SLOTS          12
+    #define SS_DEF_QUEUE_SIZE         6
+    #define SS_DEF_MAX_SCHEDULED      4
+    #define SS_DEF_MAX_DEBOUNCE       3
+    #define SS_DEF_MAX_DEPENDENCIES   4
+    #define SS_DEF_MAX_CHAINS         2
+    #define SS_DEF_MAX_CHAIN_LEN      3
+    #define SS_DEF_MAX_RECORDING      8
+    #define SS_DEF_MAX_WATCHDOGS      2
+    #define SS_DEF_MAX_INPUTS         3
+    #define SS_DEF_MAX_KEYS           4
+  #endif
 #elif defined(SS_PRESET_SMALL)
   #define SS_DEF_PRIORITIES      1
   #define SS_DEF_CONSTRAINTS     1
@@ -80,6 +102,8 @@
   #define SS_DEF_HOOKS           1
   #define SS_DEF_WATCHDOGS       1
   #define SS_DEF_INPUTS          1
+  #define SS_DEF_TRACE           1
+  #define SS_DEF_LAST_FIRED      1
 
   #define SS_DEF_MAX_SIGNALS        16
   #define SS_DEF_MAX_SLOTS          32
@@ -92,6 +116,7 @@
   #define SS_DEF_MAX_RECORDING      24
   #define SS_DEF_MAX_WATCHDOGS      4
   #define SS_DEF_MAX_INPUTS         4
+  #define SS_DEF_MAX_KEYS           8
 #else // SS_PRESET_LARGE
   #define SS_DEF_PRIORITIES      1
   #define SS_DEF_CONSTRAINTS     1
@@ -105,6 +130,8 @@
   #define SS_DEF_HOOKS           1
   #define SS_DEF_WATCHDOGS       1
   #define SS_DEF_INPUTS          1
+  #define SS_DEF_TRACE           1
+  #define SS_DEF_LAST_FIRED      1
 
   #define SS_DEF_MAX_SIGNALS        32
   #define SS_DEF_MAX_SLOTS          64
@@ -117,6 +144,7 @@
   #define SS_DEF_MAX_RECORDING      64
   #define SS_DEF_MAX_WATCHDOGS      8
   #define SS_DEF_MAX_INPUTS         8
+  #define SS_DEF_MAX_KEYS           16
 #endif
 
 // ---------------------------------------------------------------
@@ -156,7 +184,13 @@
   #define SS_ENABLE_WIDE_ARG     0                    // 8-byte payload: Arg::Long, Double, Pair
 #endif
 #ifndef SS_ENABLE_INPUTS
-  #define SS_ENABLE_INPUTS       SS_DEF_INPUTS        // watchPin() and addButton()
+  #define SS_ENABLE_INPUTS       SS_DEF_INPUTS        // pins, buttons, analog pins, encoders, keys
+#endif
+#ifndef SS_ENABLE_TRACE
+  #define SS_ENABLE_TRACE        SS_DEF_TRACE         // traceTo(): print each event as it happens
+#endif
+#ifndef SS_ENABLE_LAST_FIRED
+  #define SS_ENABLE_LAST_FIRED   SS_DEF_LAST_FIRED    // msSince(), lastValue(), setChangesOnly()
 #endif
 #ifndef SS_ENABLE_WATCHDOGS
   #define SS_ENABLE_WATCHDOGS    SS_DEF_WATCHDOGS     // "B must follow A within N ms"
@@ -193,10 +227,13 @@
   #define SS_MAX_WATCHDOGS     SS_DEF_MAX_WATCHDOGS
 #endif
 #ifndef SS_MAX_INPUTS
-  #define SS_MAX_INPUTS        SS_DEF_MAX_INPUTS       // pins watched with watchPin()/addButton()
+  #define SS_MAX_INPUTS        SS_DEF_MAX_INPUTS       // pins, buttons, analog pins and encoders
+#endif
+#ifndef SS_MAX_KEYS
+  #define SS_MAX_KEYS          SS_DEF_MAX_KEYS         // keys mapped with onKey()
 #endif
 #ifndef SS_INPUT_POLL_MS
-  #define SS_INPUT_POLL_MS     10                      // msUntilNext() cap while pins are watched
+  #define SS_INPUT_POLL_MS     10                      // analog read interval; msUntilNext() cap with inputs
 #endif
 
 #ifndef SS_DEFAULT_PRIORITY
@@ -226,8 +263,15 @@
 #if SS_MAX_SIGNALS < 1 || SS_MAX_SIGNALS > 250
   #error "SS_MAX_SIGNALS must be 1..250 (ids 0xFE/0xFF are reserved)"
 #endif
-#if SS_MAX_SLOTS > 250 || SS_QUEUE_SIZE > 250 || SS_MAX_SCHEDULED > 250 || SS_MAX_WATCHDOGS > 250 || SS_MAX_INPUTS > 250
-  #error "SS_MAX_SLOTS, SS_QUEUE_SIZE, SS_MAX_SCHEDULED, SS_MAX_WATCHDOGS and SS_MAX_INPUTS must be <= 250"
+#if SS_MAX_SLOTS > 250 || SS_QUEUE_SIZE > 250 || SS_MAX_SCHEDULED > 250 || SS_MAX_WATCHDOGS > 250 || \
+    SS_MAX_INPUTS > 250 || SS_MAX_KEYS > 250
+  #error "SS_MAX_SLOTS, SS_QUEUE_SIZE, SS_MAX_SCHEDULED, SS_MAX_WATCHDOGS, SS_MAX_INPUTS and SS_MAX_KEYS must be <= 250"
+#endif
+#if SS_MAX_INPUTS < 1 || SS_MAX_KEYS < 1
+  #error "SS_MAX_INPUTS and SS_MAX_KEYS must be at least 1 (turn inputs off with SS_ENABLE_INPUTS 0)"
+#endif
+#if SS_INPUT_POLL_MS < 1 || SS_INPUT_POLL_MS > 60000
+  #error "SS_INPUT_POLL_MS must be 1..60000"
 #endif
 #if SS_MAX_CHAIN_DEPTH > 254 || SS_MAX_NESTING > 254
   #error "SS_MAX_CHAIN_DEPTH and SS_MAX_NESTING must be <= 254"
@@ -252,8 +296,10 @@
 // sketches with comments kept, which breaks token pasting.)
 template <int Priorities, int Constraints, int Debouncing, int Dependencies, int Scheduling,
           int Chains, int Recording, int Performance, int SlowWatch, int Hooks, int Watchdogs, int Inputs, int WideArg,
+          int Trace, int LastFired,
           int MaxSignals, int MaxSlots, int QueueSize, int MaxScheduled, int MaxDebounce,
-          int MaxDependencies, int MaxChains, int MaxChainLen, int MaxRecording, int MaxWatchdogs, int MaxInputs>
+          int MaxDependencies, int MaxChains, int MaxChainLen, int MaxRecording, int MaxWatchdogs, int MaxInputs,
+          int MaxKeys>
 struct SignalSlot_settings_differ_from_library {
     static void check();
 };
@@ -261,7 +307,9 @@ typedef SignalSlot_settings_differ_from_library<
     SS_ENABLE_PRIORITIES, SS_ENABLE_CONSTRAINTS, SS_ENABLE_DEBOUNCING, SS_ENABLE_DEPENDENCIES,
     SS_ENABLE_SCHEDULING, SS_ENABLE_CHAINS, SS_ENABLE_RECORDING, SS_ENABLE_PERFORMANCE,
     SS_ENABLE_SLOW_WATCH, SS_ENABLE_HOOKS, SS_ENABLE_WATCHDOGS, SS_ENABLE_INPUTS, SS_ENABLE_WIDE_ARG,
+    SS_ENABLE_TRACE, SS_ENABLE_LAST_FIRED,
     SS_MAX_SIGNALS, SS_MAX_SLOTS, SS_QUEUE_SIZE, SS_MAX_SCHEDULED, SS_MAX_DEBOUNCE,
-    SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING, SS_MAX_WATCHDOGS, SS_MAX_INPUTS> SSSettingsCheck;
+    SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING, SS_MAX_WATCHDOGS, SS_MAX_INPUTS,
+    SS_MAX_KEYS> SSSettingsCheck;
 
 #endif // SIGNALSLOT_CONFIG_H

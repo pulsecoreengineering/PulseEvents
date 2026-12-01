@@ -1,8 +1,8 @@
 {
   "name": "SignalSlot",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "React to buttons, timers and sensors with named events and ready-made rules: debounce, throttle, schedules, dependencies and watchdogs. No heap, no STL, interrupt-safe emit.",
-  "keywords": "event, signal, slot, scheduler, debounce, button, watchdog, embedded, isr",
+  "keywords": "event, signal, slot, scheduler, debounce, button, encoder, analog, watchdog, embedded, isr",
   "repository": {
     "type": "git",
     "url": "https://github.com/pulsecoreengineering/SignalSlot.git"

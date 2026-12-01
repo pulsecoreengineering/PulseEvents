@@ -51,7 +51,8 @@ jobs:
           bash test/avr/measure.sh atmega1284p "ATmega1284P (LARGE)"
           bash test/avr/measure.sh atmega328p  "Uno, core only" \
             -DSS_ENABLE_PRIORITIES=0 -DSS_ENABLE_CONSTRAINTS=0 -DSS_ENABLE_DEBOUNCING=0 \
-            -DSS_ENABLE_DEPENDENCIES=0 -DSS_ENABLE_SCHEDULING=0 -DSS_ENABLE_WATCHDOGS=0 -DSS_ENABLE_INPUTS=0
+            -DSS_ENABLE_DEPENDENCIES=0 -DSS_ENABLE_SCHEDULING=0 -DSS_ENABLE_WATCHDOGS=0 -DSS_ENABLE_INPUTS=0 \
+            -DSS_ENABLE_TRACE=0 -DSS_ENABLE_LAST_FIRED=0
           bash test/avr/measure.sh atmega328p  "Uno, everything on" \
             -DSS_ENABLE_CHAINS=1 -DSS_ENABLE_RECORDING=1 -DSS_ENABLE_PERFORMANCE=1 \
             -DSS_ENABLE_SLOW_WATCH=1 -DSS_ENABLE_HOOKS=1
@@ -94,6 +95,11 @@ jobs:
             platforms: |
               - name: rp2040:rp2040
                 source-url: https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
+          # STM32F411RCT6 (Cortex-M4F, 128 KB RAM, 256 KB flash) on the official STM32 core
+          - fqbn: STMicroelectronics:stm32:GenF4:pnum=GENERIC_F411RCTX
+            platforms: |
+              - name: STMicroelectronics:stm32
+                source-url: https://github.com/stm32duino/BoardManagerFiles/raw/main/package_stmicroelectronics_index.json
     steps:
       - uses: actions/checkout@v5
 

@@ -61,6 +61,30 @@
 #else
   #define SS_BUMP_BLOCKED(id) do { } while (0)
 #endif
+// One trace line, if traceTo() was called (why: TR_FIRED or the rule that stopped it)
+#if SS_ENABLE_TRACE
+  #define SS_TRACE(id, arg, why) do { if (traceFn) traceFn(*this, id, arg, why); } while (0)
+#else
+  #define SS_TRACE(id, arg, why) do { } while (0)
+#endif
+#define SS_BLOCKED(id, arg, why) do { SS_BUMP_BLOCKED(id); SS_TRACE(id, arg, why); } while (0)
+
+// When each signal last fired: kept for every signal with SS_ENABLE_LAST_FIRED,
+// otherwise only in the throttle's table.
+#if SS_ENABLE_LAST_FIRED
+  #define SS_HAS_FIRED(id)  ssBit(firedBits, id)
+  #define SS_LAST_FIRE(id)  lastAt[id]
+#elif SS_ENABLE_CONSTRAINTS
+  #define SS_HAS_FIRED(id)  (meta[id].fired != 0)
+  #define SS_LAST_FIRE(id)  meta[id].lastFire
+#endif
+
+// One bit per signal (mute, latest-only, changes-only, fired)
+static inline bool ssBit(const uint8_t* bits, SignalId id) { return (bits[id >> 3] & (1u << (id & 7))) != 0; }
+static inline void ssSetBit(uint8_t* bits, SignalId id, bool on) {
+    if (on) bits[id >> 3] = (uint8_t)(bits[id >> 3] | (1u << (id & 7)));
+    else    bits[id >> 3] = (uint8_t)(bits[id >> 3] & ~(1u << (id & 7)));
+}
 
 // ---------------------------------------------------------------
 // Lifecycle
@@ -68,16 +92,18 @@
 // update() and emitNow() (inline in SignalSlot.h) call check(), which exists
 // only for the settings this file was compiled with, so a sketch built with
 // other settings fails to link.
-template <int A, int B, int C, int D, int E, int F, int G, int H, int I, int J, int K, int L,
-          int M, int N, int O, int P, int Q, int R, int S, int T, int U, int V, int W, int X>
-void SignalSlot_settings_differ_from_library<A, B, C, D, E, F, G, H, I, J, K, L,
-                                             M, N, O, P, Q, R, S, T, U, V, W, X>::check() {}
+template <int A, int B, int C, int D, int E, int F, int G, int H, int I, int J, int K, int L, int M,
+          int N, int O, int P, int Q, int R, int S, int T, int U, int V, int W, int X, int Y, int Z, int Z1>
+void SignalSlot_settings_differ_from_library<A, B, C, D, E, F, G, H, I, J, K, L, M,
+                                             N, O, P, Q, R, S, T, U, V, W, X, Y, Z, Z1>::check() {}
 template struct SignalSlot_settings_differ_from_library<
     SS_ENABLE_PRIORITIES, SS_ENABLE_CONSTRAINTS, SS_ENABLE_DEBOUNCING, SS_ENABLE_DEPENDENCIES,
     SS_ENABLE_SCHEDULING, SS_ENABLE_CHAINS, SS_ENABLE_RECORDING, SS_ENABLE_PERFORMANCE,
     SS_ENABLE_SLOW_WATCH, SS_ENABLE_HOOKS, SS_ENABLE_WATCHDOGS, SS_ENABLE_INPUTS, SS_ENABLE_WIDE_ARG,
+    SS_ENABLE_TRACE, SS_ENABLE_LAST_FIRED,
     SS_MAX_SIGNALS, SS_MAX_SLOTS, SS_QUEUE_SIZE, SS_MAX_SCHEDULED, SS_MAX_DEBOUNCE,
-    SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING, SS_MAX_WATCHDOGS, SS_MAX_INPUTS>;
+    SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING, SS_MAX_WATCHDOGS, SS_MAX_INPUTS,
+    SS_MAX_KEYS>;
 
 bool SignalSlot::begin() { return true; }   // no hardware to initialise; kept for API familiarity
 
@@ -260,24 +286,15 @@ bool SignalSlot::disconnectSlot(SlotHandle h) {
     return false;
 }
 
-void SignalSlot::mute(SignalRef id) {
-    if (id < SS_MAX_SIGNALS) muteBits[id >> 3] = (uint8_t)(muteBits[id >> 3] | (1u << (id & 7)));
-}
-void SignalSlot::unmute(SignalRef id) {
-    if (id < SS_MAX_SIGNALS) muteBits[id >> 3] = (uint8_t)(muteBits[id >> 3] & ~(1u << (id & 7)));
-}
-bool SignalSlot::isMuted(SignalRef id) const {
-    return id < SS_MAX_SIGNALS && (muteBits[id >> 3] & (1u << (id & 7))) != 0;
-}
+void SignalSlot::mute(SignalRef id)   { if (id < SS_MAX_SIGNALS) ssSetBit(muteBits, id, true); }
+void SignalSlot::unmute(SignalRef id) { if (id < SS_MAX_SIGNALS) ssSetBit(muteBits, id, false); }
+bool SignalSlot::isMuted(SignalRef id) const { return id < SS_MAX_SIGNALS && ssBit(muteBits, id); }
 
 void SignalSlot::setLatestOnly(SignalRef id, bool on) {
     if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return; }
-    if (on) latestBits[id >> 3] = (uint8_t)(latestBits[id >> 3] | (1u << (id & 7)));
-    else    latestBits[id >> 3] = (uint8_t)(latestBits[id >> 3] & ~(1u << (id & 7)));
+    ssSetBit(latestBits, id, on);
 }
-bool SignalSlot::isLatestOnly(SignalRef id) const {
-    return id < SS_MAX_SIGNALS && (latestBits[id >> 3] & (1u << (id & 7))) != 0;
-}
+bool SignalSlot::isLatestOnly(SignalRef id) const { return id < SS_MAX_SIGNALS && ssBit(latestBits, id); }
 
 // ---------------------------------------------------------------
 // Event queue (ring buffer, protected by a short critical section)
@@ -385,7 +402,10 @@ void SignalSlot::runUpdate() {
     serviceWatchdogs(now);
 #endif
 #if SS_ENABLE_INPUTS
-    if (inputPoll) inputPoll(*this, now);
+    if (inputPoll)   inputPoll(*this, now);
+    if (analogPoll)  analogPoll(*this, now);
+    if (encoderPoll) encoderPoll(*this, now);
+    if (keyPoll)     keyPoll(*this, now);
 #endif
     uint8_t budget = SS_MAX_EVENTS_PER_UPDATE;
     Event e;
@@ -430,7 +450,7 @@ uint32_t SignalSlot::msUntilNext() const {
     }
 #endif
 #if SS_ENABLE_INPUTS
-    if (inputCount && next > SS_INPUT_POLL_MS) next = SS_INPUT_POLL_MS;   // pins need reading
+    if ((inputCount || keyCount) && next > SS_INPUT_POLL_MS) next = SS_INPUT_POLL_MS;   // pins and keys need reading
 #endif
     return next;
 }
@@ -441,11 +461,11 @@ uint32_t SignalSlot::msUntilNext() const {
 void SignalSlot::process(SignalId id, Arg arg, uint8_t depth, bool fromDebounce) {
     if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return; }
     if (depth > SS_MAX_CHAIN_DEPTH) { diag(SS_DIAG_CHAIN_DEPTH, id, depth); return; }   // cycle guard
-    if (isMuted(id)) { SS_BUMP_BLOCKED(id); return; }
+    if (isMuted(id)) { SS_BLOCKED(id, arg, TR_MUTED); return; }
     uint32_t now = SS_MILLIS();
 
 #if SS_ENABLE_HOOKS
-    if (!fromDebounce && beforeHook && !beforeHook(id, arg)) return;
+    if (!fromDebounce && beforeHook && !beforeHook(id, arg)) { SS_TRACE(id, arg, TR_HOOK); return; }
 #endif
 
 #if SS_ENABLE_DEBOUNCING
@@ -456,6 +476,7 @@ void SignalSlot::process(SignalId id, Arg arg, uint8_t depth, bool fromDebounce)
             d->arg = arg;
             d->due = now + d->quietMs;
             d->pending = 1;
+            SS_TRACE(id, arg, TR_DEBOUNCE);
             return;
         }
     }
@@ -466,17 +487,24 @@ void SignalSlot::process(SignalId id, Arg arg, uint8_t depth, bool fromDebounce)
 #if SS_ENABLE_CONSTRAINTS
     {
         Meta& m = meta[id];
-        if (m.cond && !m.cond()) { SS_BUMP_BLOCKED(id); return; }
-        // m.fired makes the very first emit after boot always pass
-        if (m.minInterval && m.fired && (uint32_t)(now - m.lastFire) < m.minInterval) {
-            SS_BUMP_BLOCKED(id);
+        if (m.cond && !m.cond()) { SS_BLOCKED(id, arg, TR_CONDITION); return; }
+        // the very first emit after boot always passes
+        if (m.minInterval && SS_HAS_FIRED(id) && (uint32_t)(now - SS_LAST_FIRE(id)) < m.minInterval) {
+            SS_BLOCKED(id, arg, TR_THROTTLE);
             return;
         }
     }
 #endif
 
 #if SS_ENABLE_DEPENDENCIES
-    if (!checkDependencies(id, now)) { SS_BUMP_BLOCKED(id); return; }
+    if (!checkDependencies(id, now)) { SS_BLOCKED(id, arg, TR_DEPENDENCY); return; }
+#endif
+
+#if SS_ENABLE_LAST_FIRED
+    if (ssBit(changesBits, id) && ssBit(firedBits, id) && memcmp(&lastVal[id], &arg, sizeof(Arg)) == 0) {
+        SS_BLOCKED(id, arg, TR_UNCHANGED);
+        return;
+    }
 #endif
 
     fire(id, arg, depth, now);
@@ -484,7 +512,12 @@ void SignalSlot::process(SignalId id, Arg arg, uint8_t depth, bool fromDebounce)
 
 void SignalSlot::fire(SignalId id, Arg arg, uint8_t depth, uint32_t now) {
     (void)now;                                    // unused in a core-only build
-#if SS_ENABLE_CONSTRAINTS
+    SS_TRACE(id, arg, TR_FIRED);                  // before the slots, so their output follows it
+#if SS_ENABLE_LAST_FIRED
+    lastAt[id] = now;
+    lastVal[id] = arg;
+    ssSetBit(firedBits, id, true);
+#elif SS_ENABLE_CONSTRAINTS
     meta[id].lastFire = now;
     meta[id].fired = 1;
 #endif
@@ -871,28 +904,53 @@ void SignalSlot::servicePlayback(uint32_t now) {
 #endif
 
 // ---------------------------------------------------------------
-// Inputs: watched pins and buttons, read in update()
+// Inputs: pins, buttons, analog pins, encoders and keys, read in update()
 // ---------------------------------------------------------------
 #if SS_ENABLE_INPUTS
+// A button pressed to HIGH needs a pull-down. Every STM32 pin has one. Boards on
+// the common Arduino API (Pico, Nano Every, Uno R4, Nano 33) name it even where
+// the chip has none, in which case the pin is left floating and needs a
+// resistor, as on AVR.
+#if defined(INPUT_PULLDOWN) || defined(ARDUINO_API_VERSION) || defined(ARDUINO_ARCH_STM32)
+  #define SS_PULLDOWN INPUT_PULLDOWN
+#else
+  #define SS_PULLDOWN INPUT
+#endif
+
 static inline bool ssValidOrNone(SignalId s) { return s < SS_MAX_SIGNALS || s == SS_NONE; }
 
-bool SignalSlot::addInput(uint8_t pin, uint8_t flags, SignalId a, SignalId b, SignalId c) {
-    if (inputCount >= SS_MAX_INPUTS) { diag(SS_DIAG_POOL_FULL, a, 0); return false; }
-    if (!timingSet) { debounceMs = 30; longPressMs = 800; doubleClickMs = 300; timingSet = true; }
+SignalSlot::Input* SignalSlot::newInput(uint8_t pin, uint8_t kind, SignalId forDiag) {
+    if (inputCount >= SS_MAX_INPUTS) { diag(SS_DIAG_POOL_FULL, forDiag, 0); return nullptr; }
     Input& in = inputs[inputCount++];
-    inputPoll = &SignalSlot::pollInputs;
-    bool high = digitalRead(pin) == HIGH;          // start from the current level: no event for it
-    in.rawSince = SS_MILLIS();
-    in.t = 0;
+    memset((void*)&in, 0, sizeof(in));
     in.pin = pin;
-    in.flags = (uint8_t)(flags | (high ? (IN_RAW | IN_STABLE) : 0));
-    in.a = a; in.b = b; in.c = c;
+    in.kind = kind;
+    in.a = in.b = in.c = SS_NONE;
+    return &in;
+}
+
+void SignalSlot::timingDefaults() {
+    if (timingSet) return;
+    debounceMs = 30; longPressMs = 800; doubleClickMs = 300;
+    repeatFirstMs = 500; repeatEveryMs = 150;
+    timingSet = true;
+}
+
+// Pins and buttons start from the level the pin has now: no event for it.
+bool SignalSlot::addPinInput(uint8_t pin, uint8_t kind, SignalId a, SignalId b, SignalId c) {
+    Input* in = newInput(pin, kind, a);
+    if (!in) return false;
+    timingDefaults();
+    inputPoll = &SignalSlot::pollInputs;
+    in->dig.rawSince = SS_MILLIS();
+    if (digitalRead(pin) == HIGH) in->flags = IN_RAW | IN_STABLE;
+    in->a = a; in->b = b; in->c = c;
     return true;
 }
 
 bool SignalSlot::watchPin(uint8_t pin, SignalRef sig) {
     if (sig >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, sig, 0); return false; }
-    return addInput(pin, 0, sig, SS_NONE, SS_NONE);
+    return addPinInput(pin, IN_PIN, sig, SS_NONE, SS_NONE);
 }
 
 bool SignalSlot::addButton(uint8_t pin, SignalRef onClick, SignalRef onLongPress, SignalRef onDoubleClick) {
@@ -902,12 +960,38 @@ bool SignalSlot::addButton(uint8_t pin, SignalRef onClick, SignalRef onLongPress
     }
     if (inputCount >= SS_MAX_INPUTS) { diag(SS_DIAG_POOL_FULL, onClick, 0); return false; }
     pinMode(pin, INPUT_PULLUP);
-    return addInput(pin, IN_BUTTON, onClick, onLongPress, onDoubleClick);
+    return addPinInput(pin, IN_BUTTON, onClick, onLongPress, onDoubleClick);
+}
+
+bool SignalSlot::addRepeatButton(uint8_t pin, SignalRef sig) {
+    if (sig >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, sig, 0); return false; }
+    if (inputCount >= SS_MAX_INPUTS) { diag(SS_DIAG_POOL_FULL, sig, 0); return false; }
+    pinMode(pin, INPUT_PULLUP);
+    return addPinInput(pin, IN_REPEAT, sig, SS_NONE, SS_NONE);
 }
 
 void SignalSlot::setButtonTiming(uint16_t debounce, uint16_t longPress, uint16_t doubleClick) {
+    timingDefaults();
     debounceMs = debounce; longPressMs = longPress; doubleClickMs = doubleClick;
-    timingSet = true;
+}
+
+void SignalSlot::setRepeatTiming(uint16_t firstMs, uint16_t everyMs) {
+    timingDefaults();
+    repeatFirstMs = firstMs; repeatEveryMs = everyMs;
+}
+
+bool SignalSlot::setPressedLevel(uint8_t pin, uint8_t level) {
+    bool found = false;
+    for (uint8_t i = 0; i < inputCount; i++) {
+        Input& in = inputs[i];
+        if (in.pin != pin || (in.kind != IN_BUTTON && in.kind != IN_REPEAT)) continue;
+        pinMode(pin, level == HIGH ? SS_PULLDOWN : INPUT_PULLUP);
+        // Start again from the level the pin has with the new wiring.
+        in.flags = (uint8_t)((level == HIGH ? IN_PRESS_HIGH : 0) | (digitalRead(pin) == HIGH ? (IN_RAW | IN_STABLE) : 0));
+        in.dig.rawSince = SS_MILLIS();
+        found = true;
+    }
+    return found;
 }
 
 void SignalSlot::emitInput(SignalId sig, uint8_t pin) {
@@ -918,23 +1002,37 @@ void SignalSlot::emitInput(SignalId sig, uint8_t pin) {
 void SignalSlot::serviceInputs(uint32_t now) {
     for (uint8_t i = 0; i < inputCount; i++) {
         Input& in = inputs[i];
+        if (in.kind > IN_REPEAT) continue;                  // analog pins and encoders have their own
         bool high = digitalRead(in.pin) == HIGH;
 
         // Debounce: a new level must hold for debounceMs before it counts.
-        if (high != ((in.flags & IN_RAW) != 0)) { in.flags ^= IN_RAW; in.rawSince = now; }
-        bool changed = high != ((in.flags & IN_STABLE) != 0) && (uint32_t)(now - in.rawSince) >= debounceMs;
+        if (high != ((in.flags & IN_RAW) != 0)) { in.flags ^= IN_RAW; in.dig.rawSince = now; }
+        bool changed = high != ((in.flags & IN_STABLE) != 0) && (uint32_t)(now - in.dig.rawSince) >= debounceMs;
         if (changed) in.flags ^= IN_STABLE;
 
-        if (!(in.flags & IN_BUTTON)) {                      // watchPin: report the new level
+        if (in.kind == IN_PIN) {                            // watchPin: report the new level
             if (changed && !enqueue(in.a, Arg::Int(high ? HIGH : LOW), 0)) diag(SS_DIAG_QUEUE_FULL, in.a, 0);
             continue;
         }
 
-        bool pressed = !(in.flags & IN_STABLE);            // button to GND: LOW is pressed
+        // Wired to GND, LOW is pressed; with setPressedLevel(pin, HIGH), HIGH is.
+        bool pressed = ((in.flags & IN_STABLE) != 0) == ((in.flags & IN_PRESS_HIGH) != 0);
+
+        if (in.kind == IN_REPEAT) {
+            if (changed && pressed) {
+                emitInput(in.a, in.pin);                    // at once on the press
+                in.dig.t = now + repeatFirstMs;
+            } else if (pressed && repeatEveryMs && (int32_t)(now - in.dig.t) >= 0) {
+                emitInput(in.a, in.pin);                    // and again while held
+                in.dig.t = now + repeatEveryMs;
+            }
+            continue;
+        }
+
         if (changed && pressed) {
             if (in.flags & IN_WAIT_DOUBLE) {
                 in.flags &= (uint8_t)~IN_WAIT_DOUBLE;
-                if ((uint32_t)(now - in.t) <= doubleClickMs) {
+                if ((uint32_t)(now - in.dig.t) <= doubleClickMs) {
                     emitInput(in.c, in.pin);                // second press in time: a double click
                     in.flags |= IN_SUPPRESS;                // its release is not a click
                 } else {
@@ -942,28 +1040,212 @@ void SignalSlot::serviceInputs(uint32_t now) {
                 }
             }
             in.flags &= (uint8_t)~IN_LONG_SENT;
-            in.t = now;                                     // press start, for the long press
+            in.dig.t = now;                                 // press start, for the long press
         } else if (changed) {                               // released
             if (in.flags & (IN_LONG_SENT | IN_SUPPRESS)) {
                 in.flags &= (uint8_t)~(IN_LONG_SENT | IN_SUPPRESS);
             } else if (in.c != SS_NONE) {
                 in.flags |= IN_WAIT_DOUBLE;                 // maybe the first of a double click
-                in.t = now;
+                in.dig.t = now;
             } else {
                 emitInput(in.a, in.pin);                    // a click
             }
         }
 
         if (pressed && in.b != SS_NONE && !(in.flags & (IN_LONG_SENT | IN_SUPPRESS)) &&
-            (uint32_t)(now - in.t) >= longPressMs) {
+            (uint32_t)(now - in.dig.t) >= longPressMs) {
             in.flags |= IN_LONG_SENT;
             emitInput(in.b, in.pin);                        // still held: a long press
         }
-        if (!pressed && (in.flags & IN_WAIT_DOUBLE) && (uint32_t)(now - in.t) > doubleClickMs) {
+        if (!pressed && (in.flags & IN_WAIT_DOUBLE) && (uint32_t)(now - in.dig.t) > doubleClickMs) {
             in.flags &= (uint8_t)~IN_WAIT_DOUBLE;
             emitInput(in.a, in.pin);                        // no second press came: a single click
         }
     }
+}
+
+// ---- analog pins ----
+// The average starts from one reading taken now; the first comparison is made
+// at the first reading in update().
+bool SignalSlot::addAnalogInput(uint8_t pin, uint8_t kind, SignalId a, SignalId b, uint16_t high, uint16_t low) {
+    Input* in = newInput(pin, kind, a);
+    if (!in) return false;
+    analogPoll = &SignalSlot::pollAnalog;
+    in->ana.sum = (uint32_t)(uint16_t)analogRead(pin) * 8u;
+    in->ana.high = high;
+    in->ana.low = low;
+    in->a = a; in->b = b;
+    return true;
+}
+
+bool SignalSlot::watchAnalog(uint8_t pin, SignalRef onHigh, uint16_t highLevel, SignalRef onLow, uint16_t lowLevel) {
+    if (!ssValidOrNone(onHigh) || !ssValidOrNone(onLow) || lowLevel > highLevel) {
+        diag(SS_DIAG_BAD_SIGNAL, onHigh, 0);
+        return false;
+    }
+    return addAnalogInput(pin, IN_THRESHOLD, onHigh, onLow, highLevel, lowLevel);
+}
+
+bool SignalSlot::trackAnalog(uint8_t pin, SignalRef sig, uint16_t minChange) {
+    if (sig >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, sig, 0); return false; }
+    return addAnalogInput(pin, IN_TRACK, sig, SS_NONE, minChange ? minChange : 1, 0);
+}
+
+// Queued with the reading; false if the queue is full (the caller tries again
+// at the next reading, so a level change is never lost for good).
+bool SignalSlot::emitReading(SignalId sig, uint16_t value) {
+    if (sig == SS_NONE) return true;
+    if (enqueue(sig, Arg::Uint(value), 0)) return true;
+    diag(SS_DIAG_QUEUE_FULL, sig, 0);
+    return false;
+}
+
+void SignalSlot::serviceAnalog(uint32_t now) {
+    if ((uint16_t)((uint16_t)now - analogAt) < SS_INPUT_POLL_MS) return;
+    analogAt = (uint16_t)now;
+    for (uint8_t i = 0; i < inputCount; i++) {
+        Input& in = inputs[i];
+        if (in.kind != IN_THRESHOLD && in.kind != IN_TRACK) continue;
+        // The sum holds 8 x the average: each reading replaces 1/8 of it.
+        in.ana.sum = in.ana.sum - in.ana.sum / 8u + (uint16_t)analogRead(in.pin);
+        uint16_t value = (uint16_t)(in.ana.sum / 8u);
+
+        if (in.kind == IN_TRACK) {
+            uint16_t moved = value > in.ana.low ? (uint16_t)(value - in.ana.low) : (uint16_t)(in.ana.low - value);
+            if ((!(in.flags & IN_SENT) || moved >= in.ana.high) && emitReading(in.a, value)) {
+                in.ana.low = value;
+                in.flags |= IN_SENT;
+            }
+            continue;
+        }
+        uint8_t side = (uint8_t)(value > in.ana.high ? IN_ABOVE : value < in.ana.low ? IN_BELOW : 0);
+        if (!side || (in.flags & side)) continue;       // between the levels, or already reported
+        if (emitReading(side == IN_ABOVE ? in.a : in.b, value)) in.flags = side;
+    }
+}
+
+// ---- rotary encoders ----
+// Change of the two pins (before << 2 | now) -> one step forward, back, or none
+// (no change, or both pins changed at once: a step was missed).
+static const int8_t ssQuadrature[16] = { 0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0 };
+
+static inline uint8_t ssEncoderPins(uint8_t a, uint8_t b) {
+    return (uint8_t)((digitalRead(a) == HIGH ? 2 : 0) | (digitalRead(b) == HIGH ? 1 : 0));
+}
+
+bool SignalSlot::addEncoder(uint8_t pinA, uint8_t pinB, SignalRef sig, uint8_t stepsPerClick) {
+    if (sig >= SS_MAX_SIGNALS || (stepsPerClick != 1 && stepsPerClick != 2 && stepsPerClick != 4)) {
+        diag(SS_DIAG_BAD_SIGNAL, sig, 0);
+        return false;
+    }
+    if (inputCount >= SS_MAX_INPUTS) { diag(SS_DIAG_POOL_FULL, sig, 0); return false; }
+    pinMode(pinA, INPUT_PULLUP);
+    pinMode(pinB, INPUT_PULLUP);
+    Input* in = newInput(pinA, IN_ENCODER, sig);
+    encoderPoll = &SignalSlot::pollEncoders;
+    uint8_t pins = ssEncoderPins(pinA, pinB);            // the encoder rests at a click now
+    in->enc.pinB = pinB;
+    in->enc.state = (uint8_t)(pins << 2 | pins);
+    in->enc.steps = stepsPerClick;
+    in->a = sig;
+    return true;
+}
+
+void SignalSlot::serviceEncoders(uint32_t) {
+    for (uint8_t i = 0; i < inputCount; i++) {
+        Input& in = inputs[i];
+        if (in.kind != IN_ENCODER) continue;
+        uint8_t pins = ssEncoderPins(in.pin, in.enc.pinB);
+        uint8_t before = (uint8_t)(in.enc.state & 3);
+        if (pins == before) continue;
+        in.enc.count = (int8_t)(in.enc.count + ssQuadrature[before << 2 | pins]);
+        uint8_t rest = (uint8_t)(in.enc.state >> 2);
+        in.enc.state = (uint8_t)((in.enc.state & 12) | pins);
+        // A click is counted when the encoder is back at a click position, so a
+        // missed step or a contact that bounces does not shift every later click.
+        bool atClick = in.enc.steps == 4 ? pins == rest
+                     : in.enc.steps == 2 ? (pins == rest || pins == (rest ^ 3))
+                     : true;                                // 1 step per click: every position
+        if (!atClick) continue;
+        int8_t half = (int8_t)((in.enc.steps + 1) / 2);
+        if (in.enc.count >= half || in.enc.count <= -half) {
+            int32_t dir = in.enc.count > 0 ? 1 : -1;
+            if (!enqueue(in.a, Arg::Int(dir), 0)) diag(SS_DIAG_QUEUE_FULL, in.a, 0);
+        }
+        in.enc.count = 0;
+    }
+}
+
+// ---- keys ----
+bool SignalSlot::onKey(Stream& from, char key, SignalRef sig) {
+    if (sig >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, sig, 0); return false; }
+    keyIn = &from;
+    keyPoll = &SignalSlot::pollKeys;
+    for (uint8_t i = 0; i < keyCount; i++) {
+        if (keys[i].key == key) { keys[i].sig = sig; return true; }   // mapped again: new signal
+    }
+    if (keyCount >= SS_MAX_KEYS) { diag(SS_DIAG_POOL_FULL, sig, 0); return false; }
+    keys[keyCount].key = key;
+    keys[keyCount].sig = sig;
+    keyCount++;
+    return true;
+}
+
+void SignalSlot::serviceKeys(uint32_t) {
+    for (uint8_t n = 0; n < 8 && keyIn->available() > 0; n++) {   // a few per update
+        int c = keyIn->read();
+        if (c < 0) break;
+        SignalId sig = SS_NONE, other = SS_NONE;
+        for (uint8_t i = 0; i < keyCount; i++) {
+            if (keys[i].key == (char)c) sig = keys[i].sig;
+            else if (keys[i].key == 0) other = keys[i].sig;
+        }
+        if (sig == SS_NONE && c != '\r' && c != '\n') sig = other;
+        if (sig != SS_NONE && !enqueue(sig, Arg::Int(c), 0)) diag(SS_DIAG_QUEUE_FULL, sig, 0);
+    }
+}
+#endif
+
+// ---------------------------------------------------------------
+// Last fired: time and value of each signal's last fire
+// ---------------------------------------------------------------
+#if SS_ENABLE_LAST_FIRED
+uint32_t SignalSlot::msSince(SignalRef id) const {
+    if (id >= SS_MAX_SIGNALS || !ssBit(firedBits, id)) return SS_NEVER;
+    return (uint32_t)SS_MILLIS() - lastAt[id];
+}
+
+Arg SignalSlot::lastValue(SignalRef id) const {
+    return id < SS_MAX_SIGNALS ? lastVal[id] : Arg();
+}
+
+void SignalSlot::setChangesOnly(SignalRef id, bool on) {
+    if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return; }
+    ssSetBit(changesBits, id, on);
+}
+bool SignalSlot::isChangesOnly(SignalRef id) const { return id < SS_MAX_SIGNALS && ssBit(changesBits, id); }
+#endif
+
+// ---------------------------------------------------------------
+// Trace
+// ---------------------------------------------------------------
+#if SS_ENABLE_TRACE
+void SignalSlot::traceLine(SignalSlot& s, SignalId id, const Arg& arg, uint8_t why) {
+    Print& out = *s.traceOut;
+    out.print((uint32_t)SS_MILLIS()); out.print(F(" ms  "));
+    s.printName(out, id);
+    out.print(F(" (")); out.print(arg.i); out.print(')');
+    switch (why) {
+        case TR_MUTED:      out.print(F("  blocked: muted")); break;
+        case TR_HOOK:       out.print(F("  blocked: hook")); break;
+        case TR_DEBOUNCE:   out.print(F("  waiting: debounce")); break;
+        case TR_CONDITION:  out.print(F("  blocked: condition")); break;
+        case TR_THROTTLE:   out.print(F("  blocked: throttle")); break;
+        case TR_DEPENDENCY: out.print(F("  blocked: dependency")); break;
+        case TR_UNCHANGED:  out.print(F("  blocked: unchanged")); break;
+        default: break;
+    }
+    out.println();
 }
 #endif
 
@@ -1093,7 +1375,8 @@ void SignalSlot::printSystemState(Print& out) {
     out.print(F("chains: ")); out.println((int)chainCount);
 #endif
 #if SS_ENABLE_INPUTS
-    out.print(F("inputs: ")); out.print((int)inputCount); out.print('/'); out.println((int)SS_MAX_INPUTS);
+    out.print(F("inputs: ")); out.print((int)inputCount); out.print('/'); out.print((int)SS_MAX_INPUTS);
+    out.print(F("  keys: ")); out.print((int)keyCount); out.print('/'); out.println((int)SS_MAX_KEYS);
 #endif
 #if SS_ENABLE_WATCHDOGS
     { uint8_t armed = 0; for (uint8_t i = 0; i < dogCount; i++) if (dogs[i].armed) armed++;

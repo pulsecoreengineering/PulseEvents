@@ -5,7 +5,8 @@
 cd "$(dirname "$0")" || exit 1
 OFF="-DSS_ENABLE_PRIORITIES=0 -DSS_ENABLE_CONSTRAINTS=0 -DSS_ENABLE_DEBOUNCING=0 -DSS_ENABLE_DEPENDENCIES=0
      -DSS_ENABLE_SCHEDULING=0 -DSS_ENABLE_CHAINS=0 -DSS_ENABLE_RECORDING=0 -DSS_ENABLE_PERFORMANCE=0
-     -DSS_ENABLE_SLOW_WATCH=0 -DSS_ENABLE_HOOKS=0 -DSS_ENABLE_WATCHDOGS=0 -DSS_ENABLE_INPUTS=0"
+     -DSS_ENABLE_SLOW_WATCH=0 -DSS_ENABLE_HOOKS=0 -DSS_ENABLE_WATCHDOGS=0 -DSS_ENABLE_INPUTS=0
+     -DSS_ENABLE_TRACE=0 -DSS_ENABLE_LAST_FIRED=0"
 configs=(
   ""                                                    # LARGE preset, everything on
   "-DSS_PRESET_TINY"
@@ -23,6 +24,8 @@ configs=(
   "-DSS_ENABLE_HOOKS=0"
   "-DSS_ENABLE_WATCHDOGS=0"
   "-DSS_ENABLE_INPUTS=0"
+  "-DSS_ENABLE_TRACE=0"
+  "-DSS_ENABLE_LAST_FIRED=0"                            # the throttle keeps its own fire times
   "-DSS_ENABLE_WIDE_ARG=1"                              # off by default, so turn it on here
   "-DSS_PRESET_TINY -DSS_ENABLE_WIDE_ARG=1"
   "$(echo $OFF)"                                        # core only
@@ -44,7 +47,7 @@ for c in "${configs[@]}"; do
 done
 # A sketch compiled with other settings than the library must fail to link
 # (see the settings check at the end of SignalSlotConfig.h), not corrupt memory.
-printf '#include <Arduino.h>\n#include "SignalSlot.h"\nuint32_t g_millis, g_micros_step; uint8_t g_pinLevel[64], g_pinMode[64]; MockSerial Serial;\nint main() { SignalSlot ss; ss.update(); }\n' > mismatch_check.cpp
+printf '#include <Arduino.h>\n#include "SignalSlot.h"\nuint32_t g_millis, g_micros_step; uint8_t g_pinLevel[64], g_pinMode[64]; uint16_t g_analogLevel[64]; MockSerial Serial;\nint main() { SignalSlot ss; ss.update(); }\n' > mismatch_check.cpp
 g++ -std=gnu++11 -I mock -I ../src -c ../src/SignalSlot.cpp -o SignalSlot.o
 # positive control: the same program with matching settings must link
 if ! g++ -std=gnu++11 -I mock -I ../src mismatch_check.cpp SignalSlot.o -o mismatch_check 2>mismatch_check.log; then
@@ -69,7 +72,7 @@ rm -f mismatch_check.cpp mismatch_check mismatch_check.log
 # constructor. That file is linked first, so its constructor runs first; the bus
 # must not wipe the connection afterwards (it has no run-time constructor).
 printf '#include <Arduino.h>\n#include "SignalSlot.h"\nextern SignalSlot ss;\nint fired = 0;\nstatic void onPing() { fired++; }\nstruct Registrar { Registrar() { ss.connect(0, onPing); } } registrar;\n' > init_a.cpp
-printf '#include <Arduino.h>\n#include "SignalSlot.h"\nuint32_t g_millis, g_micros_step; uint8_t g_pinLevel[64], g_pinMode[64]; MockSerial Serial;\nSignalSlot ss;\nextern int fired;\nint main() { ss.emit(0); ss.update(); return fired == 1 ? 0 : 1; }\n' > init_b.cpp
+printf '#include <Arduino.h>\n#include "SignalSlot.h"\nuint32_t g_millis, g_micros_step; uint8_t g_pinLevel[64], g_pinMode[64]; uint16_t g_analogLevel[64]; MockSerial Serial;\nSignalSlot ss;\nextern int fired;\nint main() { ss.emit(0); ss.update(); return fired == 1 ? 0 : 1; }\n' > init_b.cpp
 if g++ -std=gnu++11 -I mock -I ../src init_a.cpp init_b.cpp ../src/SignalSlot.cpp -o init_check && ./init_check; then
   printf 'ok    %-58s %s\n' "(connected from another file's global constructor)" "kept"
 else

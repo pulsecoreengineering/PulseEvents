@@ -29,6 +29,13 @@
   #define SS_CRIT_VAR   uint8_t ssDummy_ = 0; (void)ssDummy_
   #define SS_ENTER()    portENTER_CRITICAL_SAFE(&ssMux_)
   #define SS_EXIT()     portEXIT_CRITICAL_SAFE(&ssMux_)
+#elif defined(ESP8266)
+  // One core. Raise the interrupt level, then put the previous level back, so a
+  // call from inside an ISR leaves interrupts as it found them (noInterrupts()
+  // and interrupts() would switch them on in the middle of the ISR).
+  #define SS_CRIT_VAR   uint32_t ssPs_
+  #define SS_ENTER()    do { ssPs_ = xt_rsil(15); } while (0)
+  #define SS_EXIT()     xt_wsr_ps(ssPs_)
 #elif defined(SS_RP2040_SPINLOCK)
   // RP2040 / RP2350: either core may emit. Taking the hardware spinlock keeps the
   // other core out and masks interrupts on this one; the saved state goes back on
@@ -49,7 +56,8 @@
   #define SS_EXIT()     do { __asm__ volatile("msr primask, %0" :: "r"(ssPrimask_) : "memory"); } while (0)
 #else
   // Generic fallback. NOTE: interrupts() re-enables unconditionally, so on a
-  // platform not listed above, avoid nesting emitFromISR inside other critical sections.
+  // platform not listed above, emitFromISR() called inside an interrupt switches
+  // interrupts back on before that interrupt has finished.
   #define SS_CRIT_VAR   uint8_t ssDummy_ = 0; (void)ssDummy_
   #define SS_ENTER()    noInterrupts()
   #define SS_EXIT()     interrupts()

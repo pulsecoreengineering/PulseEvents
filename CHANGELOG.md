@@ -32,6 +32,9 @@ written for 1.0 work unchanged.
 - New size `SS_MAX_KEYS` (4, 8 or 16). TINY now has room for 3 inputs instead of 2.
 - On chips with 1 KB of RAM or less (ATtiny85, ATtiny84, ATmega8), TINY uses smaller pools and
   no last-fired record: 350 B instead of 453 B in 1.0.1.
+- ESP8266: `emitFromISR()` now saves and restores the interrupt level. It used the
+  `noInterrupts()`/`interrupts()` fallback, which switched interrupts back on inside the
+  interrupt that called it.
 - Diagnostic code 4 now also covers values out of range, such as `watchAnalog()` levels the wrong
   way round.
 - RAM with the default settings: 522 B on an Uno (453 B in 1.0.1), 1,436 B on a Mega (1,345 B),

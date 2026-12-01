@@ -45,16 +45,44 @@ CONFIG=-DDHT_FAIL run DHT22 11000 "{0,0,0,0}" "DHT22: no answer this time" "DHT2
 run SHT31       2100  "{0,0,0,0}" "temperature: 25.00" "humidity: 50.00"
 run SignalCount 4100  "{2500,'r',0,0}" "Signals used: 3 of 32" "Blinks so far: 4" "Count reset." "Blinks so far: 3"
 run Settings    100   "{50,'p',0,0}" "Settings file: none found, using the defaults" "Preset: LARGE" \
-                      "SS_MAX_SIGNALS: 32" "SS_ENABLE_PERFORMANCE: on" "SS_ENABLE_WIDE_ARG: off" "bytes of RAM."
+                      "SS_MAX_SIGNALS: 32" "SS_ENABLE_PERFORMANCE: on" "SS_ENABLE_WIDE_ARG: off" "bytes of RAM." \
+                      "SS_ENABLE_URGENT: on" "SS_MAX_SEQUENCES: 8" "SS_COMMAND_LINE: 96" "SS_SEQ_MAX_WAIT: 4"
+run UrgentStop  4000  "{100,'g',0,0},{1300,0,2,0},{1400,0,2,1},{3000,'g',0,0},{3100,'r',0,0}" \
+                      "Job started: 5 moves" "  move 3" "EMERGENCY STOP" "  move 4 skipped" "  move 5 skipped" \
+                      "Stopped: type r first." "Stop cleared."
+run Sequence    9000  "{100,'h',0,0},{600,'l',0,0},{1500,'l',0,0},{2000,'h',0,0},{7500,'h',0,0},{7600,'x',0,0}" \
+                      "Homing: moving toward the switch" "Switch closed: backing off" "Coming back slowly" \
+                      "Homed: position 0" "Homing failed: the switch did not close within 5 s" "Homing stopped."
+run Sequence    4000  "{100,'h',0,0},{500,0,3,0},{3500,0,3,1}" "Switch closed: backing off" "Homing failed: the switch stays closed"
+run Channels    2100  "{500,0,2,0},{510,0,2,1},{700,'p',0,0},{1500,'p',0,0}" \
+                      "Pulse 1 at 500000 us" "Pulse 2 at 700000 us" "Pulses so far: 2, the last two 200 ms apart" \
+                      "Pulse 3 at 1500000 us" "Pulses so far: 3, the last two 800 ms apart"
+run Commands    1000  "{100,2,0,0,\"help\\n\"},{200,2,0,0,\"led on\\r\\n\"},{300,2,0,0,\"BLINK 200\\n\"},{400,2,0,0,\"blink x\\n\"},{500,2,0,0,\"move 10 -2.5\\n\"},{600,2,0,0,\"move 1\\n\"},{700,2,0,0,\"fly 3\\n\"},{800,2,0,0,\"blink 0\\n\"}" \
+                      "help        this list" "blink       <ms>: blink the LED, 0 stops" "LED on" "Blinking every 200 ms" \
+                      "Type blink and a time" "Moving by x 10.00, y -2.50" "Type move and two numbers" \
+                      "Unknown command: fly 3" "Blinking stopped."
+run TimerControl 17000 "{100,'+',0,0},{200,'+',0,0},{300,'-',0,0},{400,'b',0,0},{5400,'?',0,0},{16000,'?',0,0}" \
+                      "Blinking every 500 ms" "Blinking every 250 ms" "beep" "Screen off in 5000 ms" "Screen off" \
+                      "The screen is off." "Screen on"
+run Expander    3000  "{100,0,100,0},{200,0,100,1},{600,0,101,0},{1600,0,101,1},{2000,0,4,0},{2100,0,4,1}" \
+                      "P0: click" "P1: long press" "pin 4: click"
 # With the Uno's settings: the pools are big enough for the examples that use the
 # most inputs and keys, and the two examples for features that are off there say so
 CONFIG=-DSS_PRESET_TINY run Encoder     3000 "{100,'+',0,0},{400,0,2,0},{402,0,3,0},{404,0,2,1},{406,0,3,1},{600,0,5,0},{1300,0,5,1}" \
                       "Value: 51" "Value: 52" "Value: 53" "Value: 55"
 CONFIG=-DSS_PRESET_TINY run Diagnostics 3000 "{300,'p',0,0},{400,'t',0,0}" "Trace on" "1000 ms  tick (0)"
-CONFIG=-DSS_PRESET_TINY run Settings    100 "{0,0,0,0}" "Preset: TINY" "SS_MAX_SIGNALS: 8" "SS_ENABLE_CHAINS: off"
+CONFIG=-DSS_PRESET_TINY run Settings    100 "{0,0,0,0}" "Preset: TINY" "SS_MAX_SIGNALS: 8" "SS_ENABLE_CHAINS: off" \
+                      "SS_ENABLE_SEQUENCES: off" "SS_COMMAND_LINE: 32"
 CONFIG=-DSS_PRESET_TINY run DHT22       5100 "{0,0,0,0}" "temperature: 23.40" "humidity: 45.00"
 CONFIG=-DSS_PRESET_TINY run SHT31       2100 "{0,0,0,0}" "temperature: 25.00" "humidity: 50.00"
 CONFIG=-DSS_PRESET_TINY run Sensor      3000 "{0,1,A0,640},{1500,'?',0,0}" "Reading changed to 10" "changed 500 ms ago"
+CONFIG=-DSS_PRESET_TINY run UrgentStop 3500 "{100,'g',0,0},{1300,0,2,0},{1400,0,2,1}" \
+                      "Urgent signals are turned off" "  move 5" "EMERGENCY STOP"
+CONFIG=-DSS_PRESET_TINY run Sequence  100 "{0,0,0,0}" "Sequences are turned off on this board"
+CONFIG=-DSS_PRESET_TINY run Commands  100 "{0,0,0,0}" "Commands are turned off on this board"
+CONFIG=-DSS_PRESET_TINY run TimerControl 2000 "{100,'+',0,0},{300,'b',0,0}" "Blinking every 500 ms" "beep"
+CONFIG=-DSS_PRESET_TINY run Expander  2000 "{100,0,100,0},{200,0,100,1},{600,0,4,0},{1500,0,4,1}" "P0: click" "pin 4: long press"
+CONFIG=-DSS_PRESET_TINY run Channels  1100 "{500,0,2,0},{700,'p',0,0}" "Pulse 1 at 500000 us" "Pulse 2 at 700000 us"
 CONFIG=-DSS_PRESET_TINY run Chains    100 "{0,0,0,0}" "Chains are turned off on this board"
 CONFIG=-DSS_PRESET_TINY run Recording 100 "{0,0,0,0}" "Recording is turned off on this board"
 exit $failed

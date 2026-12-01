@@ -40,6 +40,7 @@ run Encoder     3000  "{100,'+',0,0},{200,'+',0,0},{300,'-',0,0},{400,0,2,0},{40
                       "Value: 50" "Value: 52" "Value: 51" "Value: 0" "Value: 1" "Value: 3"
 run Sensor      6000  "{0,1,A0,0},{2500,1,A0,640},{3500,'?',0,0}" \
                       "Reading changed to 0" "Reading changed to 10" "Last reading 10, changed 500 ms ago"
+run SignalCount 4100  "{2500,'r',0,0}" "Signals used: 3 of 32" "Blinks so far: 4" "Count reset." "Blinks so far: 3"
 run Settings    100   "{50,'p',0,0}" "Settings file: none found, using the defaults" "Preset: LARGE" \
                       "SS_MAX_SIGNALS: 32" "SS_ENABLE_PERFORMANCE: on" "SS_ENABLE_WIDE_ARG: off" "bytes of RAM."
 # With the Uno's settings: the pools are big enough for the examples that use the

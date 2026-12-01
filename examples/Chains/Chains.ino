@@ -44,7 +44,8 @@ void setup() {
   Serial.println(F("Type g to start, x to stop."));
 #else
   Serial.println(F("Chains are turned off on this board (SS_ENABLE_CHAINS)."));
-  Serial.println(F("See \"Changing a setting\" in the README to turn them on."));
+  Serial.println(F("To turn them on, put #define SS_ENABLE_CHAINS 1 in SignalSlotSettings.h"));
+  Serial.println(F("(see \"Changing a setting\" in the README)."));
 #endif
 }
 

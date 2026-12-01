@@ -32,7 +32,8 @@ void setup() {
   Serial.println(F("Type r, then a and b a few times, then s, then p or f."));
 #else
   Serial.println(F("Recording is turned off on this board (SS_ENABLE_RECORDING)."));
-  Serial.println(F("See \"Changing a setting\" in the README to turn it on."));
+  Serial.println(F("To turn it on, put #define SS_ENABLE_RECORDING 1 in SignalSlotSettings.h"));
+  Serial.println(F("(see \"Changing a setting\" in the README)."));
 #endif
 }
 

@@ -580,6 +580,7 @@ needs a push button, and Analog and Sensor a knob (potentiometer).
 | Recording | Recording events and playing them back at normal or double speed. Off on the Uno. |
 | LowPower | Sleeping between events with `msUntilNext()`. |
 | Diagnostics | The problem callback, names in flash, `printSystemState()`, the peaks and the trace. |
+| Settings | Which settings are in use, and whether your `SignalSlotSettings.h` was found. |
 | Basic | A small machine with sensors, controlled over Serial. |
 | IsrButton | A button on an interrupt, debounced, calling a method of an object. |
 | SelfTest | Checks the library on your board (next section). |
@@ -622,7 +623,8 @@ Board makers print pin names differently: GPIO 18 can appear as 18, D18, IO18, P
 | Some events are lost | The queue was full. Check `ss.droppedEvents()`, call `update()` more often, or make `SS_QUEUE_SIZE` bigger. |
 | A signal never fires | A rule blocked it. `ss.traceTo(Serial)` shows which one, and `ss.getBlockedCount(SIG_X)` how many times. |
 | `connect()` returns 0 | All slots are used (`SS_MAX_SLOTS`), or the signal number is too big (`SS_MAX_SIGNALS`, 8 on an Uno). The `static_assert` line from [Your first sketch](#your-first-sketch) catches the second when compiling. |
-| Link error `SignalSlot_settings_differ_from_library<...>` | A setting was `#define`d in the sketch. See [Settings](#settings-and-memory). |
+| Link error `SignalSlot_settings_differ_from_library<...>` | A setting was `#define`d in the sketch. Put it in `SignalSlotSettings.h` instead, see [Changing a setting](#changing-a-setting). |
+| A setting has no effect | `SignalSlotSettings.h` is in the wrong place. The Settings example says whether it was found. |
 
 To see what happens, turn on the trace. It prints a line for every event: the time, the signal,
 its value, and the rule that stopped it if one did.
@@ -743,31 +745,46 @@ never removed, so `printSystemState()` already shows their highest count.
 
 ### Changing a setting
 
-Each feature has a switch (`SS_ENABLE_CHAINS`, `SS_ENABLE_RECORDING`, ...) and each size has a
-number (`SS_MAX_SIGNALS`, `SS_MAX_SLOTS`, `SS_QUEUE_SIZE`, ...). The full list is in
-`src/SignalSlotConfig.h`.
+Settings go in a file of their own, `SignalSlotSettings.h`. The library comes with one that
+lists every setting, with its default for each preset and a short description: `extras/SignalSlotSettings.h`
+in the library folder. Every line starts switched off with `//`. To change a setting, delete the
+`//` and change the number:
 
-The setting must reach the library's own files, not only your sketch. In PlatformIO, use build
-flags:
+```cpp
+#define SS_ENABLE_CHAINS 1    // chains on, also on an Uno
+#define SS_MAX_SLOTS     24   // room for 24 slots
+```
+
+In the Arduino IDE, copy the file into your Arduino `libraries` folder, next to the SignalSlot
+folder, not inside it:
+
+```
+Documents/Arduino/libraries/SignalSlotSettings.h    <- your settings
+Documents/Arduino/libraries/SignalSlot/             <- the library
+```
+
+The settings then apply to every sketch you build, and they stay when you install a new version of
+the library. To see that they took effect, upload the **Settings** example: it says whether it
+found your file and prints every setting in use.
+
+In PlatformIO, put the file in your project's `include` folder and add `build_flags = -I include`
+to `platformio.ini`. Build flags also work on their own, without the file:
 
 ```ini
 build_flags = -DSS_ENABLE_CHAINS=1 -DSS_MAX_SLOTS=24
 ```
 
-With arduino-cli, pass them as a build property:
+With arduino-cli, the file in the `libraries` folder works as in the IDE, or pass build flags as a
+build property:
 
 ```sh
 arduino-cli compile --build-property "compiler.cpp.extra_flags=-DSS_ENABLE_CHAINS=1" ...
 ```
 
-In the Arduino IDE, open the library's `src/SignalSlotConfig.h` (in `Documents/Arduino/libraries`,
-in a folder named `SignalSlot` or `SignalSlot-main`) and add your lines right after
-`#define SIGNALSLOT_CONFIG_H`, for example `#define SS_ENABLE_CHAINS 1`. Installing a new version
-of the library replaces that file, so keep a note of your changes.
-
 Do not put these `#define`s in your sketch. The library is compiled separately and would not see
 them, and the two parts would disagree about the size of the `SignalSlot` object. SignalSlot
 detects this and stops the build with a link error naming `SignalSlot_settings_differ_from_library`.
+The settings file avoids that problem because the sketch and the library both read it.
 
 ## How it works
 

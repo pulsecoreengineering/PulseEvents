@@ -24,6 +24,11 @@ written for 1.0 work unchanged.
 - `msSince()` and `lastValue()` tell when a signal last fired and with what value.
   `setChangesOnly()` drops an event that carries the same value as the last one. Switch:
   `SS_ENABLE_LAST_FIRED`. The throttle shares this record instead of keeping its own times.
+- Settings now go in a file of their own, `SignalSlotSettings.h`, placed next to the SignalSlot
+  folder in the Arduino libraries folder (or on the include path in PlatformIO). The sketch and
+  the library both read it, and it survives library updates. `extras/SignalSlotSettings.h` is a
+  template that lists every setting with its defaults, and the new Settings example prints the
+  settings in use and whether the file was found.
 - New size `SS_MAX_KEYS` (4, 8 or 16). TINY now has room for 3 inputs instead of 2.
 - On chips with 1 KB of RAM or less (ATtiny85, ATtiny84, ATmega8), TINY uses smaller pools and
   no last-fired record: 350 B instead of 453 B in 1.0.1.
@@ -35,7 +40,7 @@ written for 1.0 work unchanged.
   internal pull-down, and SelfTest uses PA6 and PA7 for its interrupt wire.
 - Every example checks when compiling that its signals fit the board (`static_assert` on the
   `SIG_COUNT` at the end of its `enum`), and the README explains what `SIG_COUNT` is for.
-- New examples Analog, Encoder and Sensor. Blink uses `every()` and `after()`, and Diagnostics
+- New examples Analog, Encoder, Sensor and Settings. Blink uses `every()` and `after()`, and Diagnostics
   reads its keys with `onKey()` and can turn the trace on.
 - 532 checks in 21 settings combinations, 99.7 % of the library's lines run by the tests.
 

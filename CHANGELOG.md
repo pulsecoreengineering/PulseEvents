@@ -39,8 +39,11 @@ written for 1.0 work unchanged.
 - STM32: every example is built for the STM32F411RC in CI, `setPressedLevel()` uses the STM32's
   internal pull-down, and SelfTest uses PA6 and PA7 for its interrupt wire.
 - Every example checks when compiling that its signals fit the board (`static_assert` on the
-  `SIG_COUNT` at the end of its `enum`), and the README explains what `SIG_COUNT` is for.
-- New examples Analog, Encoder, Sensor and Settings. Blink uses `every()` and `after()`, and Diagnostics
+  `SIG_COUNT` at the end of its `enum`), and the README explains what `SIG_COUNT` is for. The
+  SignalCount example shows it at work.
+- Every code block in the README is now a complete sketch that can be pasted and uploaded as it
+  is. CI builds and runs each one.
+- New examples Analog, Encoder, Sensor, Settings and SignalCount. Blink uses `every()` and `after()`, and Diagnostics
   reads its keys with `onKey()` and can turn the trace on.
 - 532 checks in 21 settings combinations, 99.7 % of the library's lines run by the tests.
 

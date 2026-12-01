@@ -18,6 +18,7 @@ public:
     size_t print(unsigned int v)                  { buf += std::to_string(v); return 0; }
     size_t print(long v)                          { buf += std::to_string(v); return 0; }
     size_t print(unsigned long v)                 { buf += std::to_string(v); return 0; }
+    size_t print(double v, int digits = 2)        { char b[40]; snprintf(b, sizeof b, "%.*f", digits, v); buf += b; return 0; }
     size_t println()                              { buf += '\n'; return 0; }
     template <class T> size_t println(T v)        { print(v); buf += '\n'; return 0; }
 };

@@ -37,6 +37,10 @@ jobs:
       - name: Run the examples on the host
         run: bash test/examples.sh
 
+      # Every C++ block in the README is a complete sketch that builds and runs.
+      - name: Build and run the README sketches
+        run: bash test/readme.sh
+
       - name: Install avr-gcc
         run: |
           sudo apt-get update

@@ -8,17 +8,37 @@
  *   -DSS_PRESET_SMALL    AVR up to 8 KB RAM   (Mega 2560, Nano Every, ATmega644)
  *   -DSS_PRESET_LARGE    bigger AVR, ESP32 / ESP8266 / ARM / host tests
  *
- * Every SS_ENABLE_* and SS_MAX_* value below can be overridden with a build
- * flag (-DSS_MAX_SLOTS=24) that reaches every file, or by editing this file.
- * Do not #define them in your sketch before #include <SignalSlot.h>: the
- * library's .cpp is compiled separately and would not see them. The check at
- * the end of this file turns that mistake into a link error.
+ * To change a setting, use a settings file: copy extras/SignalSlotSettings.h,
+ * which lists every setting, next to the SignalSlot folder in your Arduino
+ * libraries folder (or onto the include path, e.g. PlatformIO's include/ with
+ * -I include) and edit it. A build flag (-DSS_MAX_SLOTS=24) that reaches every
+ * file works too. Do not #define them in your sketch before
+ * #include <SignalSlot.h>: the library's .cpp is compiled separately and would
+ * not see them. The check at the end of this file turns that mistake into a
+ * link error.
  * All names carry the SS_ prefix so they cannot collide with your own code.
  *
  * Author: Alex Gabriel Malisa
  */
 #ifndef SIGNALSLOT_CONFIG_H
 #define SIGNALSLOT_CONFIG_H
+
+// ---------------------------------------------------------------
+// Your settings file, read before anything else
+// ---------------------------------------------------------------
+// The sketch and the library's .cpp both include this header, so both read the
+// same file. The path is relative to this file: libraries/SignalSlot/src/../../
+// is the libraries folder itself. SS_SETTINGS_FILE tells the Settings example
+// that a file was found.
+#if defined(__has_include)
+  #if __has_include("../../SignalSlotSettings.h")
+    #include "../../SignalSlotSettings.h"
+    #define SS_SETTINGS_FILE 1
+  #elif __has_include(<SignalSlotSettings.h>)
+    #include <SignalSlotSettings.h>
+    #define SS_SETTINGS_FILE 1
+  #endif
+#endif
 
 // ---------------------------------------------------------------
 // Preset auto-detection

@@ -37,7 +37,7 @@ const uint8_t PWM_PIN = 9, IRQ_PIN = 2;      // Uno, Nano, Mega, Nano Every
 #endif
 
 enum Sig : SignalId { SIG_TICK, SIG_ORDER, SIG_DEBOUNCED, SIG_EDGE, SIG_MAIN, SIG_OTHER_CORE, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "raise SS_MAX_SIGNALS (see SignalSlotConfig.h)");
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
 
 SignalSlot ss;
 uint8_t passed = 0, failed = 0;

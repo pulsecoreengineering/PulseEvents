@@ -23,6 +23,7 @@ const uint8_t ENC_CLK = 2, ENC_DT = 3, DOWN_PIN = 4, UP_PIN = 5;
 #endif
 
 enum Sig : SignalId { SIG_TURN, SIG_UP, SIG_DOWN, SIG_ZERO, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
 
 SignalSlot ss;
 int value = 50;

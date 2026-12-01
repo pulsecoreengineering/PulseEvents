@@ -15,6 +15,7 @@
 #include <SignalSlot.h>
 
 enum Sig : SignalId { SIG_TICK, SIG_DATA, SIG_FLOOD, SIG_BAD, SIG_PRINT, SIG_TRACE, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
 
 SignalSlot ss;
 unsigned long ticks = 0;

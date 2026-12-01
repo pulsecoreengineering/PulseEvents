@@ -18,6 +18,7 @@ const uint8_t LED_PIN = 13;              // this board has no LED_BUILTIN: use y
 const uint8_t BUTTON_PIN = 2;
 
 enum Sig : SignalId { SIG_CLICK, SIG_LONG_PRESS, SIG_DOUBLE_CLICK, SIG_BLINK, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
 
 SignalSlot ss;
 bool ledOn = false;

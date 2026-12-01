@@ -12,6 +12,7 @@
 #include <SignalSlot.h>
 
 enum Sig : SignalId { SIG_GO, SIG_VALVE_OPEN, SIG_PUMP_ON, SIG_MIXER_ON, SIG_STOP, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
 
 SignalSlot ss;
 
@@ -43,7 +44,8 @@ void setup() {
   Serial.println(F("Type g to start, x to stop."));
 #else
   Serial.println(F("Chains are turned off on this board (SS_ENABLE_CHAINS)."));
-  Serial.println(F("See \"Changing a setting\" in the README to turn them on."));
+  Serial.println(F("To turn them on, put #define SS_ENABLE_CHAINS 1 in SignalSlotSettings.h"));
+  Serial.println(F("(see \"Changing a setting\" in the README)."));
 #endif
 }
 

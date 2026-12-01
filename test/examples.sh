@@ -40,11 +40,14 @@ run Encoder     3000  "{100,'+',0,0},{200,'+',0,0},{300,'-',0,0},{400,0,2,0},{40
                       "Value: 50" "Value: 52" "Value: 51" "Value: 0" "Value: 1" "Value: 3"
 run Sensor      6000  "{0,1,A0,0},{2500,1,A0,640},{3500,'?',0,0}" \
                       "Reading changed to 0" "Reading changed to 10" "Last reading 10, changed 500 ms ago"
+run Settings    100   "{50,'p',0,0}" "Settings file: none found, using the defaults" "Preset: LARGE" \
+                      "SS_MAX_SIGNALS: 32" "SS_ENABLE_PERFORMANCE: on" "SS_ENABLE_WIDE_ARG: off" "bytes of RAM."
 # With the Uno's settings: the pools are big enough for the examples that use the
 # most inputs and keys, and the two examples for features that are off there say so
 CONFIG=-DSS_PRESET_TINY run Encoder     3000 "{100,'+',0,0},{400,0,2,0},{402,0,3,0},{404,0,2,1},{406,0,3,1},{600,0,5,0},{1300,0,5,1}" \
                       "Value: 51" "Value: 52" "Value: 53" "Value: 55"
 CONFIG=-DSS_PRESET_TINY run Diagnostics 3000 "{300,'p',0,0},{400,'t',0,0}" "Trace on" "1000 ms  tick (0)"
+CONFIG=-DSS_PRESET_TINY run Settings    100 "{0,0,0,0}" "Preset: TINY" "SS_MAX_SIGNALS: 8" "SS_ENABLE_CHAINS: off"
 CONFIG=-DSS_PRESET_TINY run Sensor      3000 "{0,1,A0,640},{1500,'?',0,0}" "Reading changed to 10" "changed 500 ms ago"
 CONFIG=-DSS_PRESET_TINY run Chains    100 "{0,0,0,0}" "Chains are turned off on this board"
 CONFIG=-DSS_PRESET_TINY run Recording 100 "{0,0,0,0}" "Recording is turned off on this board"

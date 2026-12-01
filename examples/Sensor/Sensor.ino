@@ -15,6 +15,7 @@
 const uint8_t SENSOR_PIN = A0;
 
 enum Sig : SignalId { SIG_READ, SIG_READING, SIG_ASK, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
 
 SignalSlot ss;
 

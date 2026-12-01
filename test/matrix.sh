@@ -79,5 +79,25 @@ else
   failed=1; echo "FAIL  a connection made from another file's global constructor was lost"
 fi
 rm -f init_a.cpp init_b.cpp init_check
+# A settings file must reach the sketch and the library alike: next to the
+# library folder (the Arduino libraries folder), or on the include path
+# (PlatformIO's include/ with -I include). Both builds link only if both parts
+# saw the same settings.
+T=$(mktemp -d)
+mkdir -p "$T/libraries/SignalSlot" "$T/include" && cp -r ../src "$T/libraries/SignalSlot/"
+printf '#define SS_MAX_SIGNALS 12\n#define SS_ENABLE_CHAINS 0\n' > "$T/libraries/SignalSlotSettings.h"
+printf '#define SS_MAX_SIGNALS 13\n#define SS_ENABLE_CHAINS 0\n' > "$T/include/SignalSlotSettings.h"
+printf '#include <Arduino.h>\n#include "SignalSlot.h"\nuint32_t g_millis, g_micros_step; uint8_t g_pinLevel[64], g_pinMode[64]; uint16_t g_analogLevel[64]; MockSerial Serial;\nint main() { SignalSlot ss; ss.update(); return (SS_SETTINGS_FILE && SS_MAX_SIGNALS == WANT && !SS_ENABLE_CHAINS) ? 0 : 1; }\n' > settings_check.cpp
+if g++ -std=gnu++11 -DWANT=12 -I mock -I "$T/libraries/SignalSlot/src" settings_check.cpp "$T/libraries/SignalSlot/src/SignalSlot.cpp" -o settings_check && ./settings_check; then
+  printf 'ok    %-58s %s\n' "(settings file next to the library folder)" "read by both"
+else
+  failed=1; echo "FAIL  a settings file next to the library folder was not read by both parts"
+fi
+if g++ -std=gnu++11 -DWANT=13 -I mock -I ../src -I "$T/include" settings_check.cpp ../src/SignalSlot.cpp -o settings_check && ./settings_check; then
+  printf 'ok    %-58s %s\n' "(settings file on the include path)" "read by both"
+else
+  failed=1; echo "FAIL  a settings file on the include path was not read by both parts"
+fi
+rm -rf "$T" settings_check.cpp settings_check
 make -s clean
 exit $failed

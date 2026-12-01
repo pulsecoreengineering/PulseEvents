@@ -106,17 +106,37 @@ signals. Keep it last when you add signals. The `static_assert` line uses it to 
 the sketch has more signals than the board allows (8 on an Uno, see
 [Settings](#settings-and-memory)). Without that line the sketch would compile, but `connect()`
 would fail for the extra signals and they would never fire. The examples and the snippets below
-all end their `enum` with SIG_COUNT for this reason.
+all end their `enum` with SIG_COUNT for this reason. The SignalCount example shows it at work.
 
 If you prefer a scoped enum, that works the same way, and `connect()` and `emit()` need no casts.
 Only the check does, because an enum class value does not turn into a number by itself:
 
 ```cpp
+#include <SignalSlot.h>
+
 enum class Sig : SignalId { Toggle, Count };
 static_assert((int)Sig::Count <= SS_MAX_SIGNALS, "more signals than this board allows");
 
-ss.connect(Sig::Toggle, toggleLed);
-ss.emit(Sig::Toggle);
+SignalSlot ss;
+bool ledOn = false;
+
+void toggleLed() {
+  ledOn = !ledOn;
+  digitalWrite(LED_BUILTIN, ledOn ? HIGH : LOW);
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(LED_BUILTIN, OUTPUT);
+  ss.connect(Sig::Toggle, toggleLed);  // no cast needed
+}
+
+void loop() {
+  if (Serial.read() == 't') {
+    ss.emit(Sig::Toggle);
+  }
+  ss.update();
+}
 ```
 
 Two things to remember from the start:
@@ -127,24 +147,35 @@ Two things to remember from the start:
 
 ## Learn it step by step
 
-Each step adds one idea. The snippets leave out the parts you have already seen.
+Each step adds one idea, and each one is a complete sketch: paste it into the Arduino IDE and
+upload it. Open the Serial Monitor at 115200 baud to see what it prints.
 
 ### 1. Send a value with the event
 
 An event can carry one small value: a whole number, a decimal number or a piece of text.
 
 ```cpp
+#include <SignalSlot.h>
+
 enum Sig : SignalId { SIG_TEMP, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
 
 void showTemperature(Arg a) {          // a slot that takes an Arg receives the value
+  Serial.print("Temperature: ");
   Serial.println(a.f);
 }
 
-// in setup()
-ss.connect(SIG_TEMP, showTemperature);
+void setup() {
+  Serial.begin(115200);
+  ss.connect(SIG_TEMP, showTemperature);
+  ss.emit(SIG_TEMP, Arg::Float(23.5));  // send the value with the event
+}
 
-// anywhere
-ss.emit(SIG_TEMP, Arg::Float(23.5));
+void loop() {
+  ss.update();                          // showTemperature() runs here
+}
 ```
 
 | To send | Write | Read it in the slot as |
@@ -166,29 +197,44 @@ On AVR a `double` is the same as a `float`.
 ### 2. Do something later, or again and again
 
 `every()` emits a signal again and again, and `after()` emits it once after a delay. This is
-"Blink" without `delay()`:
+"Blink" without `delay()`, and it stops blinking after 10 seconds:
 
 ```cpp
-enum Sig : SignalId { SIG_BLINK, SIG_STOP, SIG_COUNT };
+#include <SignalSlot.h>
 
-void stopBlinking() { ss.cancelAll(SIG_BLINK); }
+enum Sig : SignalId { SIG_BLINK, SIG_STOP, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+bool ledOn = false;
+
+void toggleLed() {
+  ledOn = !ledOn;
+  digitalWrite(LED_BUILTIN, ledOn ? HIGH : LOW);
+}
+
+void stopBlinking() {
+  ss.cancelAll(SIG_BLINK);             // stop the every() timer
+  digitalWrite(LED_BUILTIN, LOW);      // and leave the LED off
+}
 
 void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
-  ss.connect(SIG_BLINK, toggleLed);    // toggleLed() from the first sketch
+  ss.connect(SIG_BLINK, toggleLed);
   ss.connect(SIG_STOP, stopBlinking);
   ss.every(500, SIG_BLINK);            // every 500 ms, the first time 500 ms from now
   ss.after(10000, SIG_STOP);           // once, 10 s from now
 }
 
 void loop() {
-  ss.update();
+  ss.update();                         // the timers are checked here
 }
 ```
 
 Times are in milliseconds and can be up to about 24 days. Both return a handle; pass it to
 `ss.cancel(handle)` to stop that one timer, or call `ss.cancelAll(SIG_BLINK)` to stop every timer
-of a signal. Both can send a value as well: `ss.every(1000, SIG_TICK, Arg::Int(1))`.
+of a signal, as `stopBlinking()` does. Both can send a value as well:
+`ss.every(1000, SIG_TICK, Arg::Int(1))`.
 
 `schedule()` is the long form, for when the first wait differs from the repeat time:
 `ss.schedule(SIG_BLINK, 2000, Arg(), true, 500)` waits 2 seconds, then repeats every 500 ms. On an
@@ -200,7 +246,12 @@ A push button does not switch cleanly: for a few milliseconds the contact flicke
 can look like many. `addButton()` deals with that and turns presses into signals.
 
 ```cpp
+#include <SignalSlot.h>
+
 enum Sig : SignalId { SIG_CLICK, SIG_HOLD, SIG_DOUBLE, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
 
 void onClick()  { Serial.println("click"); }
 void onHold()   { Serial.println("long press"); }
@@ -235,7 +286,28 @@ sensor where only the level matters, `ss.watchPin(pin, SIG_DOOR)` emits `SIG_DOO
 For + and - buttons that should keep counting while held, use `addRepeatButton()`:
 
 ```cpp
-ss.addRepeatButton(4, SIG_UP);         // fires on the press, then again while held
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_UP, SIG_DOWN, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+int value = 0;
+
+void onUp()   { value++; Serial.println(value); }
+void onDown() { value--; Serial.println(value); }
+
+void setup() {
+  Serial.begin(115200);
+  ss.connect(SIG_UP, onUp);
+  ss.connect(SIG_DOWN, onDown);
+  ss.addRepeatButton(4, SIG_UP);       // buttons between pins 4 and 5 and GND:
+  ss.addRepeatButton(5, SIG_DOWN);     // they fire on the press, then again while held
+}
+
+void loop() {
+  ss.update();
+}
 ```
 
 It fires as soon as the button is pressed, again after half a second of holding, and then every
@@ -248,8 +320,25 @@ with its own resistor. Without help, letting go of one of those would count as a
 SignalSlot after adding the button:
 
 ```cpp
-ss.addButton(4, SIG_CLICK);
-ss.setPressedLevel(4, HIGH);           // this button reads HIGH when pressed
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_TOUCH, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+
+void onTouch() { Serial.println("touched"); }
+
+void setup() {
+  Serial.begin(115200);
+  ss.connect(SIG_TOUCH, onTouch);
+  ss.addButton(4, SIG_TOUCH);          // a touch sensor's output on pin 4
+  ss.setPressedLevel(4, HIGH);         // this button reads HIGH when pressed
+}
+
+void loop() {
+  ss.update();
+}
 ```
 
 This also switches on the pin's internal pull-down on boards that have one (ESP32, Raspberry Pi
@@ -264,15 +353,32 @@ every few milliseconds.
 
 An analog pin gives a number instead of HIGH or LOW: 0 to 1023 on an Uno. `watchAnalog()` turns
 it into two signals, one for when the reading rises above a level and one for when it falls below
-a lower level.
+a lower level. This sketch fills a tank with a pump until a level sensor says it is full:
 
 ```cpp
-enum Sig : SignalId { SIG_TANK_FULL, SIG_TANK_OK, SIG_COUNT };
+#include <SignalSlot.h>
 
-// in setup()
-ss.connect(SIG_TANK_FULL, stopPump);
-ss.connect(SIG_TANK_OK, startPump);
-ss.watchAnalog(A0, SIG_TANK_FULL, 800, SIG_TANK_OK, 700);
+enum Sig : SignalId { SIG_TANK_FULL, SIG_TANK_OK, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+const uint8_t PUMP_PIN = 7;            // the pump's relay
+
+SignalSlot ss;
+
+void stopPump()  { digitalWrite(PUMP_PIN, LOW);  Serial.println("tank full: pump off"); }
+void startPump() { digitalWrite(PUMP_PIN, HIGH); Serial.println("tank low: pump on"); }
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(PUMP_PIN, OUTPUT);
+  ss.connect(SIG_TANK_FULL, stopPump);
+  ss.connect(SIG_TANK_OK, startPump);
+  ss.watchAnalog(A0, SIG_TANK_FULL, 800, SIG_TANK_OK, 700);   // level sensor on A0
+}
+
+void loop() {
+  ss.update();                         // the pin is read here, every 10 ms
+}
 ```
 
 SIG_TANK_FULL fires when the reading rises above 800. It cannot fire again until the reading has
@@ -287,7 +393,27 @@ To follow a knob, or to show a sensor on a display, `trackAnalog()` sends the re
 has moved by a set amount:
 
 ```cpp
-ss.trackAnalog(A1, SIG_KNOB, 10);      // the first reading, then each move of 10 or more
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_KNOB, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+
+void onKnob(Arg a) {
+  Serial.print("knob: ");
+  Serial.println(a.u);                 // 0 to 1023
+}
+
+void setup() {
+  Serial.begin(115200);
+  ss.connect(SIG_KNOB, onKnob);
+  ss.trackAnalog(A1, SIG_KNOB, 10);    // the first reading, then each move of 10 or more
+}
+
+void loop() {
+  ss.update();
+}
 ```
 
 On an ESP32 the readings go up to 4095. Call `analogReadResolution(10)` in `setup()` to get 0 to
@@ -299,15 +425,29 @@ A rotary encoder is a knob that turns all the way round and clicks as it turns. 
 such as the KY-040 have two pins for the turning, marked CLK and DT.
 
 ```cpp
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_TURN, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
 int volume = 0;
 
 void onTurn(Arg a) {
   volume += a.i;                       // +1 one way, -1 the other
+  Serial.print("volume: ");
+  Serial.println(volume);
 }
 
-// in setup()
-ss.connect(SIG_TURN, onTurn);
-ss.addEncoder(2, 3, SIG_TURN);         // CLK on pin 2, DT on pin 3
+void setup() {
+  Serial.begin(115200);
+  ss.connect(SIG_TURN, onTurn);
+  ss.addEncoder(2, 3, SIG_TURN);       // CLK on pin 2, DT on pin 3
+}
+
+void loop() {
+  ss.update();                         // the encoder is read here
+}
 ```
 
 SIG_TURN fires once per click. If it counts the wrong way, swap the two pins. Most encoders make 4
@@ -324,21 +464,76 @@ a knob turned by hand, a `loop()` without long delays is fast enough.
 the buttons are wired:
 
 ```cpp
-ss.onKey(Serial, 's', SIG_START);
-ss.onKey(Serial, 'x', SIG_STOP);
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_START, SIG_STOP, SIG_OTHER, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+
+void onStart() { Serial.println("start"); }
+void onStop()  { Serial.println("stop"); }
+
+void onOther(Arg a) {
+  Serial.print("no command for ");
+  Serial.println((char)a.i);           // the key that was typed
+}
+
+void setup() {
+  Serial.begin(115200);
+  ss.connect(SIG_START, onStart);
+  ss.connect(SIG_STOP, onStop);
+  ss.connect(SIG_OTHER, onOther);
+  ss.onKey(Serial, 's', SIG_START);
+  ss.onKey(Serial, 'x', SIG_STOP);
+  ss.onKey(Serial, 0, SIG_OTHER);      // every other key
+}
+
+void loop() {
+  ss.update();                         // the keys are read here
+}
 ```
 
 Type `s` and press Enter, and SIG_START fires. The event carries the key (`a.i`). Key 0 catches
-every key that has no signal of its own, line endings excepted: `ss.onKey(Serial, 0, SIG_OTHER)`.
-An Uno has room for 4 keys, a Mega for 8 and 32-bit boards for 16.
+every key that has no signal of its own, line endings excepted. An Uno has room for 4 keys, a
+Mega for 8 and 32-bit boards for 16.
 
 ### 7. Ignore bursts (debounce)
 
-`setDebounce()` does the same waiting for any signal, whoever emits it: the signal fires once, a
-set time after the last event of a burst, with the last value.
+`setDebounce()` does the same waiting as a button for any signal, whoever emits it: the signal
+fires once, a set time after the last event of a burst, with the last value. Here `loop()` reads a
+door switch itself and emits every change, flickers included:
 
 ```cpp
-ss.setDebounce(SIG_DOOR_SENSOR, 50);   // fire once, 50 ms after the last report
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_DOOR, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+const uint8_t DOOR_PIN = 2;            // door switch between pin 2 and GND
+
+SignalSlot ss;
+int lastLevel = HIGH;
+
+void onDoor(Arg a) {
+  Serial.println(a.i == LOW ? "door closed" : "door open");
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(DOOR_PIN, INPUT_PULLUP);
+  ss.connect(SIG_DOOR, onDoor);
+  ss.setDebounce(SIG_DOOR, 50);        // fire once, 50 ms after the last change
+}
+
+void loop() {
+  int level = digitalRead(DOOR_PIN);
+  if (level != lastLevel) {
+    lastLevel = level;
+    ss.emit(SIG_DOOR, Arg::Int(level));
+  }
+  ss.update();
+}
 ```
 
 Use it for a sensor that sends many readings in a row, or a switch you read yourself. Buttons
@@ -346,61 +541,135 @@ added with `addButton()` are already debounced.
 
 ### 8. Limit how often, and when, something runs
 
-A throttle lets a signal through at most once in a given time. The first one passes right away;
-the rest are dropped until the time is up.
+A throttle lets a signal through at most once in a given time: `ss.setThrottle(SIG_REPORT, 1000)`
+lets SIG_REPORT through at most once per second. The first one passes right away; the rest are
+dropped until the time is up.
+
+A condition lets a signal through only while a function of yours returns `true`:
+`ss.setCondition(SIG_START_MOTOR, doorIsClosed)`.
+
+A sensor read on a timer often reports the same value many times in a row.
+`ss.setChangesOnly(SIG_TEMP)` drops an event that carries the same value as the last one that
+fired. The first event always passes.
+
+This sketch uses all three:
 
 ```cpp
-ss.setThrottle(SIG_SEND_REPORT, 1000);   // at most once per second
-```
+#include <SignalSlot.h>
 
-A condition lets a signal through only while a function of yours returns `true`.
+enum Sig : SignalId { SIG_REPORT, SIG_START_MOTOR, SIG_READ, SIG_TEMP, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
 
-```cpp
+const uint8_t DOOR_PIN = 2;            // door switch between pin 2 and GND: LOW = closed
+
+SignalSlot ss;
+
 bool doorIsClosed() { return digitalRead(DOOR_PIN) == LOW; }
 
-ss.setCondition(SIG_START_MOTOR, doorIsClosed);
+void sendReport()    { Serial.println("report"); }
+void startMotor()    { Serial.println("motor started"); }
+void readSensor()    { ss.emit(SIG_TEMP, Arg::Int(analogRead(A0) / 10)); }
+void showTemp(Arg a) { Serial.print("new reading: "); Serial.println(a.i); }
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(DOOR_PIN, INPUT_PULLUP);
+  ss.connect(SIG_REPORT, sendReport);
+  ss.connect(SIG_START_MOTOR, startMotor);
+  ss.connect(SIG_READ, readSensor);
+  ss.connect(SIG_TEMP, showTemp);
+
+  ss.setThrottle(SIG_REPORT, 1000);                // at most once per second
+  ss.setCondition(SIG_START_MOTOR, doorIsClosed);  // only while the door is closed
+  ss.setChangesOnly(SIG_TEMP);                     // only when the reading changes
+
+  ss.onKey(Serial, 'r', SIG_REPORT);               // type r a few times quickly
+  ss.onKey(Serial, 'm', SIG_START_MOTOR);          // type m with the door open, then closed
+  ss.every(500, SIG_READ);                         // read the sensor twice a second
+}
+
+void loop() {
+  ss.update();
+}
 ```
 
 Debounce and throttle both reduce how often a slot runs, but they behave differently. Debounce
 waits for things to go quiet and then fires once with the last value. Throttle fires the first
-event at once and ignores the rest for a while.
-
-A sensor read on a timer often reports the same value many times in a row. `setChangesOnly()`
-drops an event that carries the same value as the last one that fired:
-
-```cpp
-ss.setChangesOnly(SIG_TEMP);           // run the slots only when the temperature changes
-```
-
-The first event always passes. Dropped events are counted in `getBlockedCount()`, like other
-blocked events.
+event at once and ignores the rest for a while. Events that a rule drops are counted:
+`ss.getBlockedCount(SIG_REPORT)` tells you how many.
 
 ### 9. How long ago did it happen
 
-SignalSlot remembers when each signal last fired, and with what value:
+SignalSlot remembers when each signal last fired, and with what value. This sketch warns when a
+door has been open for more than a minute:
 
 ```cpp
-if (doorIsOpen && ss.msSince(SIG_DOOR_OPENED) > 60000) {
-  soundAlarm();                        // open for more than a minute
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_DOOR, SIG_CHECK, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+const uint8_t DOOR_PIN = 2;            // door switch between pin 2 and GND: HIGH = open
+
+SignalSlot ss;
+
+void checkDoor() {
+  bool doorIsOpen = ss.lastValue(SIG_DOOR).i == HIGH;   // the level the door last reported
+  if (doorIsOpen && ss.msSince(SIG_DOOR) > 60000) {
+    Serial.println("the door has been open for more than a minute");
+  }
 }
-Serial.println(ss.lastValue(SIG_TEMP).f);   // the last temperature that was sent
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(DOOR_PIN, INPUT_PULLUP);
+  ss.watchPin(DOOR_PIN, SIG_DOOR);     // SIG_DOOR with HIGH or LOW each time the door moves
+  ss.connect(SIG_CHECK, checkDoor);
+  ss.every(1000, SIG_CHECK);
+}
+
+void loop() {
+  ss.update();
+}
 ```
 
 `msSince()` returns `SS_NEVER` if the signal has not fired since the start, and counts up to about
-49 days. Only events that fire count: one that a rule blocks changes neither value.
+49 days. `lastValue()` returns the value the signal last fired with. A signal fires even when no
+slot is connected to it, as SIG_DOOR here. Only events that fire count: one that a rule blocks
+changes neither value.
 
 ### 10. Allow B only after A (dependencies)
 
-```cpp
-ss.addEventDependency(SIG_RUN, SIG_HOMED);   // SIG_RUN is ignored until SIG_HOMED has happened
-```
-
-Two optional values change how long A counts:
+A machine must not run before it has found its home position:
 
 ```cpp
-ss.addEventDependency(SIG_RUN, SIG_HOMED, 5000);      // SIG_HOMED counts for 5 seconds
-ss.addEventDependency(SIG_RUN, SIG_HOMED, 0, true);   // each SIG_HOMED allows one SIG_RUN
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_HOMED, SIG_RUN, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+
+void onHomed() { Serial.println("homed"); }
+void onRun()   { Serial.println("running"); }
+
+void setup() {
+  Serial.begin(115200);
+  ss.connect(SIG_HOMED, onHomed);
+  ss.connect(SIG_RUN, onRun);
+  ss.addEventDependency(SIG_RUN, SIG_HOMED);   // SIG_RUN is ignored until SIG_HOMED has happened
+  ss.onKey(Serial, 'r', SIG_RUN);              // type r: ignored before homing
+  ss.onKey(Serial, 'h', SIG_HOMED);            // type h, then r again
+}
+
+void loop() {
+  ss.update();
+}
 ```
+
+Two optional values change how long SIG_HOMED counts. With
+`ss.addEventDependency(SIG_RUN, SIG_HOMED, 5000)` it counts for 5 seconds, and with
+`ss.addEventDependency(SIG_RUN, SIG_HOMED, 0, true)` each SIG_HOMED allows one SIG_RUN.
 
 `ss.unsatisfyDependency(SIG_HOMED)` makes SignalSlot forget that SIG_HOMED happened, and
 `ss.satisfyDependency(SIG_HOMED)` marks it as happened without emitting it.
@@ -414,30 +683,43 @@ Some faults show up as silence: a valve was told to open, but its limit switch n
 it did. A watchdog waits for the second event and complains if it does not come in time.
 
 ```cpp
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_VALVE_OPEN, SIG_VALVE_IS_OPEN, SIG_SENSOR_DATA, SIG_FAULT, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+
 void onFault(Arg a) {
   Serial.print("timed out waiting for signal ");
   Serial.println(a.u);                 // the signal it waited for
 }
 
-// in setup()
-ss.connect(SIG_FAULT, onFault);
-ss.addWatchdog(SIG_VALVE_OPEN, SIG_VALVE_IS_OPEN, 2000, SIG_FAULT);
+void setup() {
+  Serial.begin(115200);
+  ss.connect(SIG_FAULT, onFault);
+  ss.addWatchdog(SIG_VALVE_OPEN, SIG_VALVE_IS_OPEN, 2000, SIG_FAULT);
+  ss.addWatchdog(SIG_SENSOR_DATA, SIG_SENSOR_DATA, 5000, SIG_FAULT);   // at least every 5 s
+
+  ss.onKey(Serial, 'o', SIG_VALVE_OPEN);      // type o: the valve is told to open
+  ss.onKey(Serial, 'l', SIG_VALVE_IS_OPEN);   // type l within 2 s: the limit switch reports
+  ss.onKey(Serial, 'd', SIG_SENSOR_DATA);     // type d now and then: sensor data
+}
+
+void loop() {
+  ss.update();
+}
 ```
 
 When SIG_VALVE_OPEN fires, a 2 second timer starts. If SIG_VALVE_IS_OPEN fires in time, the
 timer stops and nothing else happens. If it does not, SIG_FAULT is emitted once. The fault carries
 the number of the signal that never came, so one fault slot can handle several watchdogs.
 
-Give the same signal twice to check that something keeps happening, like data from a sensor:
-
-```cpp
-ss.addWatchdog(SIG_SENSOR_DATA, SIG_SENSOR_DATA, 5000, SIG_FAULT);   // at least every 5 s
-```
-
-Every SIG_SENSOR_DATA restarts the timer, and SIG_FAULT fires if 5 seconds pass without one. The
-timer first starts at the first SIG_SENSOR_DATA; call `ss.armWatchdog(SIG_SENSOR_DATA)` in
-`setup()` to start it at boot instead. `ss.disarmWatchdog(SIG_SENSOR_DATA)` stops waiting, for
-example when the machine is switched off.
+The second watchdog gives the same signal twice, to check that something keeps happening, like
+data from a sensor. Every SIG_SENSOR_DATA restarts the timer, and SIG_FAULT fires if 5 seconds
+pass without one. The timer first starts at the first SIG_SENSOR_DATA; call
+`ss.armWatchdog(SIG_SENSOR_DATA)` in `setup()` to start it at boot instead.
+`ss.disarmWatchdog(SIG_SENSOR_DATA)` stops waiting, for example when the machine is switched off.
 
 As with dependencies, only events that actually fire count: a blocked SIG_VALVE_OPEN does not
 start the timer. An Uno has room for 2 watchdogs, a Mega for 4 and 32-bit boards for 8.
@@ -447,13 +729,39 @@ start the timer. An Uno has room for 2 watchdogs, a Mega for 4 and 32-bit boards
 A chain emits other signals when one fires, each after its own delay.
 
 ```cpp
+#include <SignalSlot.h>
+
+#if !SS_ENABLE_CHAINS
+#error "Chains are off on this board: put #define SS_ENABLE_CHAINS 1 in SignalSlotSettings.h"
+#endif
+
+enum Sig : SignalId { SIG_START, SIG_VALVE_OPEN, SIG_PUMP_ON, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+
 SignalId steps[]  = { SIG_VALVE_OPEN, SIG_PUMP_ON };
-uint16_t delays[] = { 0, 2000 };                 // open the valve now, start the pump 2 s later
-ss.addChain(SIG_START, steps, delays, 2);
+uint16_t delays[] = { 0, 2000 };       // open the valve now, start the pump 2 s later
+
+void openValve() { Serial.println("valve open"); }
+void startPump() { Serial.println("pump on"); }
+
+void setup() {
+  Serial.begin(115200);
+  ss.connect(SIG_VALVE_OPEN, openValve);
+  ss.connect(SIG_PUMP_ON, startPump);
+  ss.addChain(SIG_START, steps, delays, 2);
+  ss.onKey(Serial, 's', SIG_START);    // type s to start the sequence
+}
+
+void loop() {
+  ss.update();
+}
 ```
 
-Chains are off on the Uno to save memory. See [Settings](#settings-and-memory) to turn them on.
-Each step's delay can be up to 65,535 ms.
+Chains are off on the Uno to save memory, so on an Uno this sketch stops with the message above.
+[Changing a setting](#changing-a-setting) shows how to turn them on. Each step's delay can be up
+to 65,535 ms.
 
 ### 13. Events from interrupts
 
@@ -461,12 +769,35 @@ An interrupt function must be short and must not use `Serial`. Inside it, call `
 it only writes the event down, and your slots run later in `update()`, where they can do anything.
 
 ```cpp
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_PIN, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+unsigned long presses = 0;
+
 void SS_ISR_ATTR onPinChange() {     // SS_ISR_ATTR is required on ESP32/ESP8266, harmless elsewhere
   ss.emitFromISR(SIG_PIN);
 }
 
-// in setup()
-attachInterrupt(digitalPinToInterrupt(2), onPinChange, FALLING);
+void onPress() {
+  presses++;
+  Serial.print("presses: ");
+  Serial.println(presses);
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(2, INPUT_PULLUP);            // button between pin 2 and GND
+  ss.connect(SIG_PIN, onPress);
+  ss.setDebounce(SIG_PIN, 30);         // a button bounces: count each press once
+  attachInterrupt(digitalPinToInterrupt(2), onPinChange, FALLING);
+}
+
+void loop() {
+  ss.update();                         // onPress() runs here, not in the interrupt
+}
 ```
 
 `emitFromISR()` is the only SignalSlot function that is safe inside an interrupt. If interrupts
@@ -484,7 +815,34 @@ cannot fill the queue.
 Use it from normal code only, never from an interrupt.
 
 ```cpp
-ss.emitNow(SIG_STOP);
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_STOP, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+const uint8_t MOTOR_PIN = 7;
+
+SignalSlot ss;
+
+void stopMotor() {
+  digitalWrite(MOTOR_PIN, LOW);
+  Serial.println("motor stopped");
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(MOTOR_PIN, OUTPUT);
+  digitalWrite(MOTOR_PIN, HIGH);
+  ss.connect(SIG_STOP, stopMotor);
+}
+
+void loop() {
+  if (Serial.read() == 'x') {          // type x
+    ss.emitNow(SIG_STOP);              // the motor is off before this line ends
+    Serial.println("after emitNow");
+  }
+  ss.update();
+}
 ```
 
 If slots keep calling `emitNow()` inside each other, SignalSlot stops after 8 levels so the stack
@@ -496,8 +854,26 @@ Several slots can share one signal. Give a priority as the last value to choose 
 runs first, the default is 5, and equal priorities run in the order you connected them.
 
 ```cpp
-ss.connect(SIG_ALARM, soundBuzzer, 9);   // runs first
-ss.connect(SIG_ALARM, logAlarm, 1);      // runs last
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_ALARM, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+
+void soundBuzzer() { Serial.println("1. buzzer on"); }
+void logAlarm()    { Serial.println("2. alarm logged"); }
+
+void setup() {
+  Serial.begin(115200);
+  ss.connect(SIG_ALARM, logAlarm, 1);      // connected first, but runs last
+  ss.connect(SIG_ALARM, soundBuzzer, 9);   // runs first
+  ss.onKey(Serial, 'a', SIG_ALARM);        // type a
+}
+
+void loop() {
+  ss.update();
+}
 ```
 
 | To connect | Use | The slot looks like |
@@ -526,14 +902,42 @@ SignalSlot can record the events that fire, with their timing, and replay them l
 when you test a sketch: record a sequence once, then replay it as often as you like.
 
 ```cpp
-ss.startRecording();
-// ... events happen ...
-ss.stopRecording();
-ss.startPlayback(2.0);    // replay at double speed
+#include <SignalSlot.h>
+
+#if !SS_ENABLE_RECORDING
+#error "Recording is off on this board: put #define SS_ENABLE_RECORDING 1 in SignalSlotSettings.h"
+#endif
+
+enum Sig : SignalId { SIG_BEEP, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+
+void beep() {
+  Serial.print(millis());
+  Serial.println(" ms: beep");
+}
+
+void setup() {
+  Serial.begin(115200);
+  ss.connect(SIG_BEEP, beep);
+  Serial.println("r: record, b: beep, s: stop recording, p: play at double speed");
+}
+
+void loop() {
+  switch (Serial.read()) {
+    case 'r': ss.startRecording(); break;
+    case 'b': ss.emit(SIG_BEEP); break;
+    case 's': ss.stopRecording(); break;
+    case 'p': ss.startPlayback(2.0); break;
+  }
+  ss.update();                         // playback runs here
+}
 ```
 
 Playback runs inside `update()`, so the rest of the sketch keeps working while it plays. Recording
-is off on the Uno to save memory; see [Settings](#settings-and-memory).
+is off on the Uno to save memory, so there the sketch stops with the message above;
+[Changing a setting](#changing-a-setting) shows how to turn it on.
 
 ### 17. Sleep while nothing is due
 
@@ -544,6 +948,25 @@ most 10, because they must be read. A battery-powered sketch can sleep that long
 instead of running `loop()` thousands of times for nothing:
 
 ```cpp
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_BLINK, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+bool ledOn = false;
+
+void toggleLed() {
+  ledOn = !ledOn;
+  digitalWrite(LED_BUILTIN, ledOn ? HIGH : LOW);
+}
+
+void setup() {
+  pinMode(LED_BUILTIN, OUTPUT);
+  ss.connect(SIG_BLINK, toggleLed);
+  ss.every(2000, SIG_BLINK);
+}
+
 void loop() {
   ss.update();
   uint32_t idle = ss.msUntilNext();
@@ -568,6 +991,7 @@ needs a push button, and Analog and Sensor a knob (potentiometer).
 | Example | What it shows |
 |---|---|
 | FirstSketch | The four parts of every sketch: name, bus, connect, emit. |
+| SignalCount | Why every list of signals ends with SIG_COUNT, and the check that uses it. |
 | Blink | `every()` and `after()`, and stopping a timer. |
 | Buttons | Click, long press and double click from one button (button between pin 2 and GND). |
 | Analog | An LED that switches at two levels of a knob, and the knob's reading as it moves. |
@@ -630,28 +1054,78 @@ To see what happens, turn on the trace. It prints a line for every event: the ti
 its value, and the rule that stopped it if one did.
 
 ```cpp
-ss.traceTo(Serial);                    // in setup(); ss.traceOff() stops it
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_BUTTON, SIG_REPORT, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+
+const __FlashStringHelper* signalName(SignalId id) {   // names for the trace
+  switch (id) {
+    case SIG_BUTTON: return F("BUTTON");
+    case SIG_REPORT: return F("REPORT");
+    default:         return nullptr;
+  }
+}
+
+void report() { Serial.println("report sent"); }
+
+void setup() {
+  Serial.begin(115200);
+  ss.setNameResolver(signalName);
+  ss.connect(SIG_REPORT, report);
+  ss.setThrottle(SIG_REPORT, 1000);    // at most one report per second
+  ss.addButton(2, SIG_BUTTON);         // button between pin 2 and GND
+  ss.onKey(Serial, 'r', SIG_REPORT);   // type r twice quickly: the second is blocked
+  ss.traceTo(Serial);                  // a line for every event; ss.traceOff() stops it
+}
+
+void loop() {
+  ss.update();
+}
 ```
 
+Press the button once, then type `r` twice quickly, and it prints:
+
 ```
-1200 ms  BUTTON (2)
-1250 ms  REPORT (0)  blocked: throttle
-1300 ms  TEMP (21)  waiting: debounce
+1130 ms  BUTTON (2)
+1200 ms  REPORT (114)
+report sent
+1250 ms  REPORT (114)  blocked: throttle
 ```
 
-Signals appear as numbers (`#3`) unless you give them names (shown further down). The value is
-printed as a whole number.
+A trace line comes before the output of the slots it runs. Signals appear as numbers (`#3`)
+unless you give them names, as `signalName()` does here. The value is printed as a whole number:
+2 is the button's pin, and 114 is the code of the key `r`.
 
 To find out about problems as they happen, give SignalSlot a function to call:
 
 ```cpp
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_TEST, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+
 void onProblem(uint8_t code, SignalId id, uint8_t detail) {
-  Serial.print("SignalSlot problem "); Serial.print(code);
-  Serial.print(" on signal "); Serial.println(id);
+  (void)detail;                        // more about some problems; unused here
+  Serial.print("SignalSlot problem ");
+  Serial.print(code);
+  Serial.print(" on signal ");
+  Serial.println(id);
 }
 
-// in setup()
-ss.setDiagnosticsCallback(onProblem);
+void setup() {
+  Serial.begin(115200);
+  ss.setDiagnosticsCallback(onProblem);
+  ss.emit(40);                         // there is no signal 40: prints "SignalSlot problem 4 on signal 40"
+}
+
+void loop() {
+  ss.update();
+}
 ```
 
 | Code | Meaning |
@@ -670,6 +1144,13 @@ many events were dropped. Signals appear as numbers unless you give them names. 
 `F("...")` names, and on an Uno they stay in flash instead of using RAM:
 
 ```cpp
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_START, SIG_STOP, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+
 const __FlashStringHelper* signalName(SignalId id) {
   switch (id) {
     case SIG_START: return F("start");
@@ -678,8 +1159,20 @@ const __FlashStringHelper* signalName(SignalId id) {
   }
 }
 
-// in setup()
-ss.setNameResolver(signalName);
+void onStart() { }
+void onStop()  { }
+
+void setup() {
+  Serial.begin(115200);
+  ss.setNameResolver(signalName);
+  ss.connect(SIG_START, onStart);
+  ss.connect(SIG_STOP, onStop);
+  ss.printSystemState();               // lists "start: 1 slot(s)" and "stop: 1 slot(s)"
+}
+
+void loop() {
+  ss.update();
+}
 ```
 
 ## Settings and memory
@@ -730,12 +1223,39 @@ of keeping its own times. With every feature but the 8-byte payload turned on, a
 
 ### Finding the right sizes
 
-Let your sketch run for a while under real conditions, then print the peaks:
+Let your sketch run for a while under real conditions, then print the peaks. Here the sketch's
+own work is a tick every 100 ms, and the peaks are printed every 10 seconds:
 
 ```cpp
-Serial.println(ss.peakQueued());      // most events waiting at once
-Serial.println(ss.peakSlots());       // most slots connected at once
-Serial.println(ss.peakScheduled());   // most schedules active at once
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_TICK, SIG_PRINT, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+
+void onTick() { }                      // your sketch's real work goes here
+
+void printPeaks() {
+  Serial.print("most events waiting at once: ");
+  Serial.println(ss.peakQueued());
+  Serial.print("most slots connected at once: ");
+  Serial.println(ss.peakSlots());
+  Serial.print("most timers running at once: ");
+  Serial.println(ss.peakScheduled());
+}
+
+void setup() {
+  Serial.begin(115200);
+  ss.connect(SIG_TICK, onTick);
+  ss.connect(SIG_PRINT, printPeaks);
+  ss.every(100, SIG_TICK);
+  ss.every(10000, SIG_PRINT);
+}
+
+void loop() {
+  ss.update();
+}
 ```
 
 If a peak reaches its size (`SS_QUEUE_SIZE`, `SS_MAX_SLOTS`, `SS_MAX_SCHEDULED`), make that size
@@ -751,6 +1271,7 @@ in the library folder. Every line starts switched off with `//`. To change a set
 `//` and change the number:
 
 ```cpp
+// in SignalSlotSettings.h, not in your sketch
 #define SS_ENABLE_CHAINS 1    // chains on, also on an Uno
 #define SS_MAX_SLOTS     24   // room for 24 slots
 ```
@@ -856,6 +1377,8 @@ Every function is described in `src/SignalSlot.h`. The examples are listed under
   every line they do not; it fails below 97 %.
 - `bash test/examples.sh` runs every example on your computer with simulated keys and pins, and
   checks that each prints what its comment says.
+- `bash test/readme.sh` checks that every C++ block in this README is a complete sketch that
+  builds and runs, with the default and the Uno settings.
 - `bash test/avr/measure.sh <mcu> <label> [-D...]` measures RAM and flash with avr-gcc.
 - Version numbers live in `library.properties` and `library.json`, which must match, and each
   version needs an entry in `CHANGELOG.md`. CI checks both, and that a release tag such as

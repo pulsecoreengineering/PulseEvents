@@ -33,6 +33,12 @@ inline int  analogRead(uint8_t p)         { return g_analogLevel[p & 63]; }
 inline void pinMode(uint8_t p, uint8_t m) { g_pinMode[p & 63] = m; }
 inline void digitalWrite(uint8_t p, uint8_t v) { g_pinLevel[p & 63] = v; }
 #define LED_BUILTIN 13
+#define CHANGE 1
+#define FALLING 2
+#define RISING 3
+inline void attachInterrupt(uint8_t, void (*)(), int) {}
+inline void detachInterrupt(uint8_t) {}
+#define digitalPinToInterrupt(p) (p)
 
 #define F(x) (reinterpret_cast<const __FlashStringHelper*>(x))
 #define PROGMEM

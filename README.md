@@ -1330,9 +1330,12 @@ The settings file avoids that problem because the sketch and the library both re
 - A slot cannot be stopped from outside. A slot that waits holds up every other event.
 - All signals share one set of slots: `SS_MAX_SLOTS` in total, not per signal.
 - The number of signals is fixed when you compile (`SS_MAX_SIGNALS`, at most 250).
-- Only `emitFromISR()` is safe inside an interrupt. On ESP32 and on the Raspberry Pi Pico
-  (RP2040, RP2350) it is also safe from the other core, and on ESP32 from other tasks. Everything
-  else must be called from one place, normally `setup()`, `loop()` and your slots.
+- Only `emitFromISR()` is safe inside an interrupt. It saves the interrupt state and puts it back,
+  so it never switches interrupts on inside one, on AVR, ESP32, ESP8266, the Raspberry Pi Pico
+  and ARM Cortex-M boards (STM32, SAMD, nRF). On any other board it falls back to
+  `noInterrupts()` and `interrupts()`, which does. On ESP32 and on the Pico (RP2040, RP2350) it
+  is also safe from the other core, and on ESP32 from other tasks. Everything else must be
+  called from one place, normally `setup()`, `loop()` and your slots.
 - Recording keeps up to 24 events on SMALL and 64 on LARGE.
 - Buttons, pins and encoders are read in `update()`, so a `loop()` that blocks for long misses
   short presses and fast turns of an encoder. A button wired to 3.3 V or 5 V needs

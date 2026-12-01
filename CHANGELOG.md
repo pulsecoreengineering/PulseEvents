@@ -46,7 +46,9 @@ written for 1.0 work unchanged.
   SignalCount example shows it at work.
 - Every code block in the README is now a complete sketch that can be pasted and uploaded as it
   is. CI builds and runs each one.
-- New examples Analog, Encoder, Sensor, Settings and SignalCount. Blink uses `every()` and `after()`, and Diagnostics
+- New examples Analog, Encoder, Sensor, Settings, SignalCount, DHT22 and SHT31. DHT22 shows how
+  to live with a sensor whose read blocks, and SHT31 how to split a read into two steps with
+  `after()` so nothing waits. Blink uses `every()` and `after()`, and Diagnostics
   reads its keys with `onKey()` and can turn the trace on.
 - 532 checks in 21 settings combinations, 99.7 % of the library's lines run by the tests.
 

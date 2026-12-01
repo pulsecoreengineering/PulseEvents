@@ -113,6 +113,8 @@ jobs:
           platforms: ${{ matrix.board.platforms }}
           libraries: |
             - source-path: ./
+            - name: DHT sensor library
+            - name: Adafruit Unified Sensor
           sketch-paths: |
             - examples
           enable-warnings-report: true

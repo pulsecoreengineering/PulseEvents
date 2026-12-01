@@ -986,7 +986,8 @@ that interrupt. `update()` runs straight after waking, so the event is handled.
 
 The examples follow the steps above. Open them under **File > Examples > SignalSlot**. Most need
 no wiring: you type a letter in the Serial Monitor (115200 baud) to make things happen. Buttons
-needs a push button, and Analog and Sensor a knob (potentiometer).
+needs a push button, Analog and Sensor a knob (potentiometer), and DHT22 and SHT31 their
+sensor.
 
 | Example | What it shows |
 |---|---|
@@ -997,6 +998,8 @@ needs a push button, and Analog and Sensor a knob (potentiometer).
 | Analog | An LED that switches at two levels of a knob, and the knob's reading as it moves. |
 | Encoder | A number set with a rotary encoder, two repeat buttons or the + and - keys. |
 | Sensor | A reading on a timer, passed on only when it changes, and how long ago it changed. |
+| DHT22 | A slow, blocking sensor read kept in one slot on a timer, its values as events, and a watchdog for a dead sensor. Needs the Adafruit "DHT sensor library". |
+| SHT31 | A sensor read in two steps with `after()`, so nothing waits for it. Uses I2C (`Wire`). |
 | Rules | Throttle, condition and debounce, and counting blocked events. |
 | Dependencies | "Run only after homing", with a time limit and a reset. |
 | Watchdog | A limit switch that must report in time, and a sensor heartbeat. Uses an enum class. |

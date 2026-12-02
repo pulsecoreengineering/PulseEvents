@@ -7,21 +7,22 @@ SignalSlot then runs those functions for you, one after another, from `loop()`.
 
 It also has ready-made parts for jobs people usually write by hand: read buttons, knobs and
 rotary encoders, ignore button bounce, limit how often something can run, do something later or
-every few seconds, "only allow B after A", steps that wait for each other, commands typed into
-the Serial Monitor, and an emergency stop that goes ahead of everything else.
+every few seconds, "only allow B after A", steps that wait for each other, keypads, the on-delay
+and off-delay timers of a PLC, commands typed into the Serial Monitor, and an emergency stop that
+goes ahead of everything else.
 
 It never uses `new` or `malloc`, and it fits on an Arduino Uno: with the default settings it
-takes 534 bytes of RAM, and from about 3.1 KB of flash for a small sketch to 8.7 KB when every
+takes 559 bytes of RAM, and from about 3.1 KB of flash for a small sketch to 9.6 KB when every
 default feature is in use.
 
 ## Status
 
-This is version 1.2.0. [CHANGELOG.md](CHANGELOG.md) lists what changed.
+This is version 1.3.0. [CHANGELOG.md](CHANGELOG.md) lists what changed.
 
 - Every change is compiled for Arduino Uno, Mega 2560, Nano Every, ESP32, ESP8266, Raspberry
   Pi Pico and STM32F411RC.
-- The tests run on a computer in 25 different settings, with memory error checking turned on.
-  With every default feature on that is 731 checks, including a randomized stress test, and they
+- The tests run on a computer in 28 different settings, with memory error checking turned on.
+  With every default feature on that is 793 checks, including a randomized stress test, and they
   run 99.9 % of the library's lines. Each example is also run there, with simulated key presses,
   button presses and analog readings.
 - On real hardware, version 1.0.0 passed all 11 SelfTest checks on an Arduino Uno and on a
@@ -30,7 +31,7 @@ This is version 1.2.0. [CHANGELOG.md](CHANGELOG.md) lists what changed.
   and every event was delivered once, in order. The second-core test added in 1.0.1 has not run
   on a board yet, and nothing has run on a Mega, Nano Every, ESP8266, Pico or STM32. The inputs
   added in 1.1.0 (analog pins, encoders, repeat buttons and keys) and everything added in 1.2.0
-  have only been tested on the computer so far. SelfTest checks the library on your board in about 10 seconds (see
+  and 1.3.0 have only been tested on the computer so far. SelfTest checks the library on your board in about 10 seconds (see
   [Check it on your board](#check-it-on-your-board)).
 
 ## Install
@@ -691,7 +692,54 @@ pins you use yourself. `setAnalogReader()` does the same for analog pins, for an
 multiplexer such as the CD74HC4067 or an external converter. An Uno has room for 3 inputs; set
 `SS_MAX_INPUTS` for more. The Expander example reads a PCF8574 I2C expander instead.
 
-### 9. Keys from the Serial Monitor
+### 9. Read a keypad
+
+The 4x4 and 3x4 membrane keypads wire their keys in rows and columns, so 16 keys need only 8
+pins. `addKeypad()` scans them every 5 ms and fires a signal for each key pressed, carrying the
+key's character:
+
+```cpp
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_KEY, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+const uint8_t ROW_PINS[4] = { 9, 8, 7, 6 };   // the keypad's first four wires
+const uint8_t COL_PINS[4] = { 5, 4, 3, 2 };   // and the last four
+
+SignalSlot ss;
+
+void onKeyPress(Arg a) {
+  Serial.print("key ");
+  Serial.println((char)a.i);           // '1', 'A', '#' ...
+}
+
+void setup() {
+  Serial.begin(115200);
+  ss.connect(SIG_KEY, onKeyPress);
+  ss.addKeypad(ROW_PINS, 4, COL_PINS, 4, "123A456B789C*0#D", SIG_KEY);
+}
+
+void loop() {
+  ss.update();                         // the keypad is scanned here
+}
+```
+
+The text lists the keys row by row, as they are printed on the keypad; for a 3x4 keypad pass 3
+columns and `"123456789*0#"`. A key arrives the same way a key typed with `onKey()` does, so
+`ss.onKey(Serial, 0, SIG_KEY)` lets the same slot take keys from the Serial Monitor too. A second
+signal after the first, as in `addKeypad(ROW_PINS, 4, COL_PINS, 4, keys, SIG_KEY, SIG_KEY_UP)`,
+fires when a key is let go. Keys pressed together
+are each reported, and a key must read the same for the debounce time (`setButtonTiming()`, 30 ms)
+before it counts.
+
+The pin arrays must stay in memory, so make them global. The row pins get their pull-ups
+switched on, and the columns are driven LOW one at a time, so they must be the board's own
+pins; rows can also be read through `setPinReader()`. A keypad has up to 32 keys. Keypads are on
+for every board except chips with 1 KB of RAM or less, and each takes 25 bytes on an Uno. The
+Keypad example asks for a code to unlock.
+
+### 10. Keys from the Serial Monitor
 
 `onKey()` turns a key typed in the Serial Monitor into a signal. It helps to test a sketch before
 the buttons are wired:
@@ -731,7 +779,7 @@ Type `s` and press Enter, and SIG_START fires. The event carries the key (`a.i`)
 every key that has no signal of its own, line endings excepted. An Uno has room for 4 keys, a
 Mega for 8 and 32-bit boards for 16.
 
-### 10. Commands with numbers
+### 11. Commands with numbers
 
 `onKey()` reads single keys. For commands with values after them, such as `speed 250` or
 `goto 10 -2.5`, use `onCommand()`. Its slot gets what was typed after the name as text, and
@@ -808,7 +856,7 @@ commands are on, as soon as they are typed, even in the middle of a line, so giv
 no command uses, such as `!` or `?`. Commands are off on the Uno to save memory, and on for the
 Mega, Nano Every and 32-bit boards. The Commands example is a small console with help.
 
-### 11. Ignore bursts (debounce)
+### 12. Ignore bursts (debounce)
 
 `setDebounce()` does the same waiting as a button for any signal, whoever emits it: the signal
 fires once, a set time after the last event of a burst, with the last value. Here `loop()` reads a
@@ -849,7 +897,7 @@ void loop() {
 Use it for a sensor that sends many readings in a row, or a switch you read yourself. Buttons
 added with `addButton()` are already debounced.
 
-### 12. Limit how often, and when, something runs
+### 13. Limit how often, and when, something runs
 
 A throttle lets a signal through at most once in a given time: `ss.setThrottle(SIG_REPORT, 1000)`
 lets SIG_REPORT through at most once per second. The first one passes right away; the rest are
@@ -908,7 +956,7 @@ waits for things to go quiet and then fires once with the last value. Throttle f
 event at once and ignores the rest for a while. Events that a rule drops are counted:
 `ss.getBlockedCount(SIG_REPORT)` tells you how many.
 
-### 13. How long ago did it happen
+### 14. How long ago did it happen
 
 SignalSlot remembers when each signal last fired, and with what value. This sketch warns when a
 door has been open for more than a minute:
@@ -948,7 +996,7 @@ void loop() {
 slot is connected to it, as SIG_DOOR here. Only events that fire count: one that a rule blocks
 changes neither value.
 
-### 14. Allow B only after A (dependencies)
+### 15. Allow B only after A (dependencies)
 
 A machine must not run before it has found its home position:
 
@@ -987,7 +1035,7 @@ Two optional values change how long SIG_HOMED counts. With
 An event that a rule blocks does not count as having happened. If SIG_HOMED is throttled and gets
 dropped, SIG_RUN stays blocked.
 
-### 15. Notice when something does not happen (watchdogs)
+### 16. Notice when something does not happen (watchdogs)
 
 Some faults show up as silence: a valve was told to open, but its limit switch never reports that
 it did. A watchdog waits for the second event and complains if it does not come in time.
@@ -1034,7 +1082,79 @@ pass without one. The timer first starts at the first SIG_SENSOR_DATA; call
 As with dependencies, only events that actually fire count: a blocked SIG_VALVE_OPEN does not
 start the timer. An Uno has room for 2 watchdogs, a Mega for 4 and 32-bit boards for 8.
 
-### 16. One event starts others (chains)
+### 17. Timers that follow an input (PLC timers)
+
+A PLC has three timers for inputs that stay on or off for a while, and SignalSlot has them too.
+Each follows an input and switches an output:
+
+| Timer | The output turns on | The output turns off | For example |
+|---|---|---|---|
+| `onDelay` | once the input has stayed on for the time | as soon as the input goes off | an alarm when a door stays open for 10 s |
+| `offDelay` | as soon as the input goes on | once the input has stayed off for the time | a fan that runs on for 30 s after the motor stops |
+| `pulse` | when the input goes on | the time later, whatever the input does | a 2 s lube pulse each time the spindle starts |
+
+```cpp
+#include <SignalSlot.h>
+
+#if !SS_ENABLE_PLC_TIMERS
+#error "PLC timers are off on this board: put #define SS_ENABLE_PLC_TIMERS 1 in SignalSlotSettings.h"
+#endif
+
+enum Sig : SignalId { SIG_MOTOR, SIG_FAN, SIG_START, SIG_STOP, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+
+void startMotor() {
+  ss.emit(SIG_MOTOR, Arg::Int(1));     // the timer's input: 1 is on
+  Serial.println("motor on");
+}
+
+void stopMotor() {
+  ss.emit(SIG_MOTOR, Arg::Int(0));     // 0 is off
+  Serial.println("motor off");
+}
+
+void onFan(Arg on) {                   // 1 when the fan turns on, 0 when it turns off
+  Serial.println(on.i ? "fan on" : "fan off");
+}
+
+void setup() {
+  Serial.begin(115200);
+  ss.connect(SIG_START, startMotor);
+  ss.connect(SIG_STOP, stopMotor);
+  ss.connect(SIG_FAN, onFan);
+  ss.offDelay(SIG_MOTOR, 5000, SIG_FAN, SIG_FAN);   // the fan runs with the motor and 5 s after
+  ss.onKey(Serial, 's', SIG_START);
+  ss.onKey(Serial, 'x', SIG_STOP);
+}
+
+void loop() {
+  ss.update();
+}
+```
+
+Type `s`, then `x`: the fan goes on with the motor and off 5 seconds after it stops. Each event
+of the input signal sets the input from its value, where anything but 0 is on, so `watchPin()`
+can drive a timer directly: it sends HIGH and LOW. The two signals after the time fire when the
+output turns on and when it turns off. Give the same signal twice, as here, and it carries 1 and
+0, so one slot handles both, and that signal can be the input of another timer. Leave the second
+out if you only need to know when the output turns on.
+
+For an input that is on when its pin is LOW, or one that comes as two signals, give `SS_NONE` as
+the input and set it from your own slot with `ss.setPlcInput(SIG_FAN, on)`, naming the timer by
+its first output signal. For example, a heater that stays more than 20 degrees below its target
+for 30 seconds is a fault: `watchAnalog()` sends one signal when the reading drops below the
+lower level and another when it rises above the upper one, their slots call `setPlcInput()` with
+`true` and `false`, and `ss.onDelay(SS_NONE, 30000, SIG_RUNAWAY)` does the rest.
+`ss.isPlcOn(SIG_FAN)` tells whether an output is on.
+
+A watchdog waits for an event that should come; a PLC timer measures how long an input stays on
+or off. Times can be up to about 24 days. PLC timers are off on the Uno and on for the Mega (4
+timers, as on the Nano Every) and 32-bit boards (8). The PlcTimers example has all three: a door alarm, a
+fan that runs on and a lube pulse.
+
+### 18. One event starts others (chains)
 
 A chain emits other signals when one fires, each after its own delay.
 
@@ -1073,7 +1193,7 @@ Chains are off on the Uno to save memory, so on an Uno this sketch stops with th
 [Changing a setting](#changing-a-setting) shows how to turn them on. Each step's delay can be up
 to 65,535 ms.
 
-### 17. Steps that wait (sequences)
+### 19. Steps that wait (sequences)
 
 Some jobs are a row of steps that each wait for something: open a valve, wait until the tank is
 full, close the valve, wait 2 seconds, start the pump. With slots alone, every wait needs a flag
@@ -1154,7 +1274,7 @@ conditions and decide what to do next. The Sequence example homes a machine axis
 switch. Sequences are off on the Uno. On the Mega and Nano Every 4 can be started, and 8 on 32-bit
 boards (`SS_MAX_SEQUENCES`). Each `SSSequence` takes about 22 bytes.
 
-### 18. Events from interrupts
+### 20. Events from interrupts
 
 An interrupt function must be short and must not use `Serial`. Inside it, call `emitFromISR()`:
 it only writes the event down, and your slots run later in `update()`, where they can do anything.
@@ -1200,7 +1320,7 @@ When only the newest value matters, such as an encoder position or a sensor read
 new one replaces the value of the waiting one instead of taking another place, so a fast source
 cannot fill the queue.
 
-### 19. Urgent events
+### 21. Urgent events
 
 Events run in the order they were emitted. For an emergency stop that is not good enough: if ten
 events are already waiting, the stop waits behind them, and if the queue is full it is lost. Mark
@@ -1263,7 +1383,7 @@ bouncing contact queues the stop only once. The UrgentStop example shows the dif
 job of moves and a button on an interrupt. Urgent signals are off on the Uno, and on for the
 Mega, Nano Every and 32-bit boards.
 
-### 20. Data bigger than one value (channels and mailboxes)
+### 22. Data bigger than one value (channels and mailboxes)
 
 An event carries 4 bytes. For more, such as a position on three axes, a CAN frame or a set of
 readings, use a channel or a mailbox:
@@ -1354,7 +1474,7 @@ byte, so it must not hold pointers to its own data, as a `String` does. Channels
 work on every board, the Uno included, with no setting. Each takes the size of its values and a
 few bytes more.
 
-### 21. Run the slots right now
+### 23. Run the slots right now
 
 `emit()` waits for the next `update()`. `emitNow()` runs the slots immediately, before it returns.
 Use it from normal code only, never from an interrupt.
@@ -1393,7 +1513,7 @@ void loop() {
 If slots keep calling `emitNow()` inside each other, SignalSlot stops after 8 levels so the stack
 cannot overflow, and `emitNow()` returns `false`.
 
-### 22. More ways to connect slots
+### 24. More ways to connect slots
 
 Several slots can share one signal. Give a priority as the last value to choose the order: higher
 runs first, the default is 5, and equal priorities run in the order you connected them.
@@ -1441,7 +1561,7 @@ finished.
 then removes itself. `ss.mute(SIG_X)` makes a signal do nothing until `ss.unmute(SIG_X)`; its
 slots stay connected.
 
-### 23. Record and play back
+### 25. Record and play back
 
 SignalSlot can record the events that fire, with their timing, and replay them later. This helps
 when you test a sketch: record a sequence once, then replay it as often as you like.
@@ -1484,7 +1604,7 @@ Playback runs inside `update()`, so the rest of the sketch keeps working while i
 is off on the Uno to save memory, so there the sketch stops with the message above;
 [Changing a setting](#changing-a-setting) shows how to turn it on.
 
-### 24. Sleep while nothing is due
+### 26. Sleep while nothing is due
 
 `ss.msUntilNext()` tells you how many milliseconds can pass before `update()` has timed work again:
 a schedule, a debounce, a playback step or a watchdog. It returns 0 when there is work right now,
@@ -1532,7 +1652,8 @@ that interrupt. `update()` runs straight after waking, so the event is handled.
 The examples follow the steps above. Open them under **File > Examples > SignalSlot**. Most need
 no wiring: you type a letter in the Serial Monitor (115200 baud) to make things happen. Buttons
 needs a push button, Analog and Sensor a knob (potentiometer), DHT22 and SHT31 their sensor,
-Expander a PCF8574 module, and DisplayLCD and DisplayOLED their display.
+Expander a PCF8574 module, DisplayLCD and DisplayOLED their display, and Keypad a keypad
+(or keys typed in the Serial Monitor).
 
 | Example | What it shows |
 |---|---|
@@ -1546,6 +1667,7 @@ Expander a PCF8574 module, and DisplayLCD and DisplayOLED their display.
 | Expander | Buttons on a PCF8574 I2C port expander, read like the board's own pins. |
 | DisplayLCD | A thermostat on a 16x2 I2C LCD, redrawn only when something changed. Needs "LiquidCrystal I2C". |
 | DisplayOLED | A knob as a number and a bar on an SSD1306 OLED, at most 10 redraws a second. Needs "Adafruit SSD1306". |
+| Keypad | A code entered on a 4x4 keypad, or in the Serial Monitor, to unlock. |
 | Commands | A serial console: commands with numbers, help, and unknown commands. Off on the Uno. |
 | Sensor | A reading on a timer, passed on only when it changes, and how long ago it changed. |
 | DHT22 | A slow, blocking sensor read kept in one slot on a timer, its values as events, and a watchdog for a dead sensor. Needs the Adafruit "DHT sensor library". |
@@ -1553,6 +1675,7 @@ Expander a PCF8574 module, and DisplayLCD and DisplayOLED their display.
 | Rules | Throttle, condition and debounce, and counting blocked events. |
 | Dependencies | "Run only after homing", with a time limit and a reset. |
 | Watchdog | A limit switch that must report in time, and a sensor heartbeat. Uses an enum class. |
+| PlcTimers | A door alarm after 10 s open, a fan that runs on after the motor, and a lube pulse. Off on the Uno. |
 | Chains | One event starting a timed sequence. Off on the Uno: it says how to turn chains on. |
 | Sequence | Homing a machine axis: wait for a limit switch, a time and a pin, written as steps. Off on the Uno. |
 | Recording | Recording events and playing them back at normal or double speed. Off on the Uno. |
@@ -1690,7 +1813,7 @@ void loop() {
 | 2 `SS_DIAG_CHAIN_DEPTH` | A loop of events was stopped (A emits B, B emits A, ...), or `emitNow()` nested too deep. |
 | 3 `SS_DIAG_SLOW_SLOT` | A slot took longer than the limit set with `setSlowSlotThreshold()`. |
 | 4 `SS_DIAG_BAD_SIGNAL` | A signal number was too big, or another value was out of range, such as the two levels of `watchAnalog()` the wrong way round. |
-| 5 `SS_DIAG_POOL_FULL` | No room for another slot, rule, dependency, chain, watchdog, input, key, command or sequence. |
+| 5 `SS_DIAG_POOL_FULL` | No room for another slot, rule, dependency, chain, watchdog, input, key, command, sequence, PLC timer or keypad. |
 | 6 `SS_DIAG_SCHED_FULL` | No room for another schedule. |
 | 7 `SS_DIAG_WATCHDOG` | A watchdog ran out. The signal number is the one it waited for. |
 | 8 `SS_DIAG_LINE_TOO_LONG` | A command line was longer than `SS_COMMAND_LINE` and was dropped. |
@@ -1738,9 +1861,9 @@ SignalSlot picks its sizes from the board, so most sketches need no settings at 
 
 | Preset | Chosen for | Signals | Slots | Queue | Schedules | Watchdogs | Inputs | Keys | RAM | Flash |
 |---|---|---|---|---|---|---|---|---|---|---|
-| TINY | AVR with up to 2.5 KB RAM: Uno, Nano, Pro Mini, Leonardo, ATtiny | 8 | 12 | 6 | 4 | 2 | 3 | 4 | 534 B | 8.7 KB |
-| SMALL | AVR with up to 8 KB RAM: Mega 2560, Nano Every | 16 | 32 | 16 | 8 | 4 | 4 | 8 | 1,618 B | 11.5 KB |
-| LARGE | ESP32, ESP8266, Pico, STM32 and other 32-bit boards, bigger AVR | 32 | 64 | 32 | 16 | 8 | 8 | 16 | 4,416 B on Cortex-M | not measured |
+| TINY | AVR with up to 2.5 KB RAM: Uno, Nano, Pro Mini, Leonardo, ATtiny | 8 | 12 | 6 | 4 | 2 | 3 | 4 | 559 B | 9.6 KB |
+| SMALL | AVR with up to 8 KB RAM: Mega 2560, Nano Every | 16 | 32 | 16 | 8 | 4 | 4 | 8 | 1,696 B | 13.3 KB |
+| LARGE | ESP32, ESP8266, Pico, STM32 and other 32-bit boards, bigger AVR | 32 | 64 | 32 | 16 | 8 | 8 | 16 | 4,612 B on Cortex-M | not measured |
 
 RAM is the size of the `SignalSlot` object. Flash is for a small test program that uses every
 feature of the preset, every kind of input included, built the way the Arduino IDE builds it
@@ -1748,11 +1871,11 @@ feature of the preset, every kind of input included, built the way the Arduino I
 connects and emits needs about 3.1 KB on an Uno.
 
 On a chip with 1 KB of RAM or less (ATtiny85, ATtiny84, ATmega8), TINY uses smaller pools: 8
-slots, a queue of 4, 2 schedules, 1 watchdog, 2 inputs and 2 keys, and no record of when signals
-last fired. That takes 358 B and leaves the rest of the RAM for your sketch.
+slots, a queue of 4, 2 schedules, 1 watchdog, 2 inputs and 2 keys, and no keypads and no record
+of when signals last fired. That takes 358 B and leaves the rest of the RAM for your sketch.
 
 On TINY, chains, recording, performance stats, the slow-slot watch, hooks, urgent signals,
-sequences and commands are off. SMALL has everything except performance stats. LARGE has
+sequences, commands and PLC timers are off. SMALL has everything except performance stats. LARGE has
 everything. Watchdogs, inputs, the trace and the
 last-fired record are on in all three, and the 8-byte payload is off in all three. On the Uno,
 each feature costs this much RAM:
@@ -1767,6 +1890,7 @@ each feature costs this much RAM:
 | Throttle and condition | 80 B | yes |
 | Watchdogs | 25 B | yes |
 | Inputs: buttons, pins, analog pins, encoders, keys | 79 B | yes |
+| Keypads | 25 B | yes |
 | Trace | 4 B | yes |
 | Last fired: `msSince`, `lastValue`, changes only | 66 B, 26 B with the throttle on | yes |
 | Chains | 23 B | no |
@@ -1777,10 +1901,11 @@ each feature costs this much RAM:
 | Urgent signals | 17 B | no |
 | Sequences | 9 B, and about 22 B for each `SSSequence` | no |
 | Commands | 63 B | no |
+| PLC timers | 27 B | no |
 | 8-byte payload | 84 B | no |
 
 The last-fired record costs less with the throttle on because the throttle then uses it instead
-of keeping its own times. With every feature but the 8-byte payload turned on, an Uno uses 794 B.
+of keeping its own times. With every feature but the 8-byte payload turned on, an Uno uses 846 B.
 Channels and mailboxes need no setting: each takes the size of its values and a few bytes more.
 
 ### Finding the right sizes
@@ -1880,6 +2005,8 @@ The settings file avoids that problem because the sketch and the library both re
   so one `update()` cannot hold up `loop()` for long. Before each event it looks at the urgent
   queue, so urgent events go first. Slots never run inside an interrupt.
 - A sequence that waits for a signal carries on right after that signal's slots have run.
+- Keypads are scanned every 5 ms. PLC timers check their times in `update()`, like schedules,
+  and send their outputs as queued events.
 - The value sent with an event is 4 bytes (8 with `SS_ENABLE_WIDE_ARG`) and is copied into the queue.
 - Buttons, pins and encoders are read on every `update()`. Analog pins are read every 10 ms
   (`SS_INPUT_POLL_MS`), and each reading counts for one eighth of the average.
@@ -1917,6 +2044,8 @@ The settings file avoids that problem because the sketch and the library both re
 - A command line can be up to 64 characters on SMALL and 96 on LARGE (`SS_COMMAND_LINE`, at most
   250). Commands and `onKey()` read from the same stream.
 - A channel holds up to 255 values, and a value in a channel or mailbox can be up to 255 bytes.
+- A keypad has up to 32 keys, and its column pins must be the board's own. PLC timer times can be
+  up to about 24 days.
 
 ## Reference
 
@@ -1936,6 +2065,8 @@ The settings file avoids that problem because the sketch and the library both re
 | Watchdogs | `addWatchdog`, `armWatchdog`, `disarmWatchdog`, `isWatchdogArmed` |
 | Inputs | `addButton`, `addRepeatButton`, `watchPin`, `setButtonTiming`, `setRepeatTiming`, `setPressedLevel`, `watchAnalog`, `trackAnalog`, `addEncoder`, `onKey`, `setPinReader`, `setAnalogReader` |
 | Commands | `onCommand`, `onUnknownCommand`, `printCommands`, `argCount`, `argInt`, `argFloat`, `argWord` |
+| Keypads | `addKeypad` |
+| PLC timers | `onDelay`, `offDelay`, `pulse`, `setPlcInput`, `isPlcOn` |
 | Recording | `startRecording`, `stopRecording`, `clearRecording`, `getRecordingCount`, `isRecording`, `startPlayback`, `startPlaybackScaled`, `stopPlayback`, `isPlaying` |
 | Hooks | `setBeforeHook` (can change the value or block the event), `setAfterHook` |
 | Checks | `traceTo`, `traceOff`, `setDiagnosticsCallback`, `setNameResolver`, `queuedEvents`, `droppedEvents`, `peakQueued`, `peakSlots`, `peakScheduled`, `queuedUrgent`, `peakUrgent`, `resetPeaks`, `printSystemState`, `getFreeRAM`, `setSlowSlotThreshold`, `wasSlowSlotDetected`, `getLastSlowSlot`, `enablePerformanceMonitoring`, `getStats` |

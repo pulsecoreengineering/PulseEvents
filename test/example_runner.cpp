@@ -16,7 +16,8 @@ TwoWire Wire;
 #include EXAMPLE
 
 // One step: at `at` ms, key > 2 is typed; key 0 sets `pin` to `level` (pins 100
-// to 107 are the PCF8574 expander's), key 1 sets analog `pin`, key 2 types `text`.
+// to 107 are the PCF8574 expander's), key 1 sets analog `pin`, key 2 types `text`,
+// key 3 presses the keypad key joining row pin `pin` to column pin `level`, key 4 lets it go.
 struct RunStep { uint32_t at; char key; int pin; int level; const char* text; };
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"   // most steps have no text
 static const RunStep runSteps[] = { STEPS };
@@ -39,6 +40,7 @@ static void runSetPin(int pin, int level) {
 static void runApply(const RunStep& st) {
     if (st.key == 1) g_analogLevel[st.pin] = (uint16_t)st.level;
     else if (st.key == 2) Serial.in += st.text;
+    else if (st.key == 3 || st.key == 4) mockKeypad((uint8_t)st.pin, (uint8_t)st.level, st.key == 3);
     else if (st.key) Serial.in += st.key;
     else runSetPin(st.pin, st.level);
 }

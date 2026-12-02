@@ -55,6 +55,8 @@ void printSettings() {
   show(F("SS_MAX_SEQUENCES"), SS_MAX_SEQUENCES);
   show(F("SS_MAX_COMMANDS"), SS_MAX_COMMANDS);
   show(F("SS_COMMAND_LINE"), SS_COMMAND_LINE);
+  show(F("SS_MAX_PLC_TIMERS"), SS_MAX_PLC_TIMERS);
+  show(F("SS_MAX_KEYPADS"), SS_MAX_KEYPADS);
 
   Serial.println(F("Features:"));
   feature(F("SS_ENABLE_PRIORITIES"), SS_ENABLE_PRIORITIES);
@@ -74,6 +76,8 @@ void printSettings() {
   feature(F("SS_ENABLE_URGENT"), SS_ENABLE_URGENT);
   feature(F("SS_ENABLE_SEQUENCES"), SS_ENABLE_SEQUENCES);
   feature(F("SS_ENABLE_COMMANDS"), SS_ENABLE_COMMANDS);
+  feature(F("SS_ENABLE_PLC_TIMERS"), SS_ENABLE_PLC_TIMERS);
+  feature(F("SS_ENABLE_KEYPADS"), SS_ENABLE_KEYPADS);
   feature(F("SS_ENABLE_WIDE_ARG"), SS_ENABLE_WIDE_ARG);
 
   Serial.println(F("Timing and limits:"));

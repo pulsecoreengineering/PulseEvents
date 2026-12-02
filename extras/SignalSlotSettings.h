@@ -71,6 +71,9 @@
 //                                    //   the other waits
 // #define SS_ENABLE_COMMANDS      1  // onCommand(): commands      0     1      1
 //                                    //   with numbers (needs inputs)
+// #define SS_ENABLE_PLC_TIMERS    1  // onDelay, offDelay, pulse   0     1      1
+// #define SS_ENABLE_KEYPADS       1  // addKeypad() (needs         1 (0) 1      1
+//                                    //   inputs)
 // #define SS_ENABLE_WIDE_ARG      1  // 8-byte value: Arg::Long,   0     0      0
 //                                    //   Arg::Double, Arg::Pair
 
@@ -97,6 +100,8 @@
 // #define SS_MAX_COMMANDS        4  // commands for onCommand()   4 (4)   8      16
 // #define SS_COMMAND_LINE       32  // longest command line,     32 (16)  64     96
 //                                   //   in characters
+// #define SS_MAX_PLC_TIMERS      2  // PLC timers                 2 (2)   4      8
+// #define SS_MAX_KEYPADS         1  // keypads (1 to 8)           1 (1)   1      2
 
 // ---------------------------------------------------------------
 // Timing and limits (the same on every board)

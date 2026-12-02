@@ -3,6 +3,37 @@
 Versions follow semantic versioning: a change that can break a working sketch raises the first
 number, new features raise the second, fixes raise the third.
 
+## 1.3.0
+
+PLC timers, keypads, and examples for displays. Sketches written for 1.0, 1.1 and 1.2 work
+unchanged.
+
+- PLC timers, the TON, TOF and TP of IEC 61131-3: `onDelay()` turns its output on once the input
+  has stayed on for a time, `offDelay()` turns it off once the input has stayed off for a time,
+  and `pulse()` turns it on for a set time when the input goes on. The input is a signal whose
+  value says on or off, so `watchPin()` drives a timer directly; `setPlcInput()` sets it from
+  your own code, and `isPlcOn()` reads the output. Outputs are emitted as events, and one signal
+  for both edges carries 1 and 0, so timers can feed each other. Switch:
+  `SS_ENABLE_PLC_TIMERS`; size: `SS_MAX_PLC_TIMERS` (4 on SMALL, 8 on LARGE).
+- `addKeypad()` scans a keypad of rows and columns, such as the 4x4 and 3x4 membrane keypads,
+  every 5 ms. Each key fires a signal carrying its character, as `onKey()` does, with an
+  optional signal when it is let go. Keys are debounced, keys pressed together are each
+  reported, and the rows can be read through `setPinReader()`. Switch: `SS_ENABLE_KEYPADS`
+  (it needs the inputs); size: `SS_MAX_KEYPADS`.
+- Keypads are on for every preset except chips with 1 KB of RAM or less. PLC timers are on for
+  SMALL and LARGE and off for TINY.
+- RAM with the default settings: 559 B on an Uno (534 B in 1.2.0), of which the keypad takes
+  25 B; 1,696 B on a Mega (1,618 B); 4,612 B on 32-bit boards (4,416 B). Switched on, PLC timers
+  cost 27 B on an Uno.
+- New examples PlcTimers (a door alarm, a fan that runs on and a lube pulse), Keypad (a code to
+  unlock, from a keypad or the Serial Monitor), DisplayLCD (a thermostat on a 16x2 I2C LCD) and
+  DisplayOLED (a knob on an SSD1306). The README has a step for each, and the display step
+  explains how to draw only when something changed, at most 10 times a second.
+- The host example runner can press keypad keys, and has stand-ins for the "LiquidCrystal I2C"
+  and "Adafruit SSD1306" libraries that report what is on the screen and how often it was drawn.
+  CI builds the display examples for all seven boards.
+- 793 checks in 28 settings combinations, 99.9 % of the library's lines run by the tests.
+
 ## 1.2.0
 
 Six features for bigger projects such as machine controllers: urgent signals, sequences,

@@ -1812,6 +1812,146 @@ static void test_input_readers() {
 #endif
 }
 
+
+// ---------- 1.3: PLC timers ----------
+#if SS_ENABLE_PLC_TIMERS
+static std::string plcLog;
+static void plcOut(const char* name, Arg a) { plcLog += name; plcLog += std::to_string(a.i) + "@" + std::to_string(g_millis) + ","; }
+static void plcB(Arg a) { plcOut("B", a); }
+static void plcC(Arg a) { plcOut("C", a); }
+static void plcLevel(SignalSlot& ss, int on) { ss.emit(SIG_A, Arg::Int(on)); ss.update(); }
+static void plcStart(SignalSlot& ss) {
+    ss.reset(); plcLog.clear(); g_millis = 0;
+    ss.setDiagnosticsCallback(onDiag);                 // reset() clears it too
+    ss.connect(SIG_B, plcB); ss.connect(SIG_C, plcC);
+}
+#endif
+
+static void test_plc_timers() {
+    printf("PLC timers: on-delay, off-delay, pulse\n");
+#if SS_ENABLE_PLC_TIMERS
+    resetGlobals(); SignalSlot ss; ss.setDiagnosticsCallback(onDiag);
+    // on-delay: on once the input has stayed on for 100 ms, off at once
+    plcStart(ss);
+    CHECK(ss.onDelay(SIG_A, 100, SIG_B, SIG_C));
+    plcLevel(ss, 1);
+    CHECK(ss.msUntilNext() == 100);
+    advance(ss, 99); CHECK(plcLog.empty() && !ss.isPlcOn(SIG_B));
+    advance(ss, 1);  CHECK(plcLog == "B1@100," && ss.isPlcOn(SIG_B));
+    plcLevel(ss, 1); CHECK(plcLog == "B1@100,");                       // on again changes nothing
+    plcLevel(ss, 0); CHECK(plcLog == "B1@100,C0@100," && !ss.isPlcOn(SIG_B));
+    plcLevel(ss, 1); advance(ss, 50); plcLevel(ss, 0); advance(ss, 200);
+    CHECK(plcLog == "B1@100,C0@100,");                                 // too short: never on
+
+    // off-delay: on at once, off once the input has stayed off for 100 ms
+    plcStart(ss);
+    CHECK(ss.offDelay(SIG_A, 100, SIG_B, SIG_C));
+    plcLevel(ss, 1); CHECK(plcLog == "B1@0,");
+    plcLevel(ss, 0); advance(ss, 99); CHECK(plcLog == "B1@0,");
+    plcLevel(ss, 1); plcLevel(ss, 0);                                  // back on in time: the wait starts again
+    advance(ss, 99); CHECK(plcLog == "B1@0,");
+    advance(ss, 1);  CHECK(plcLog == "B1@0,C0@199,");
+
+    // pulse: on when the input goes on, off 100 ms later whatever the input does
+    plcStart(ss);
+    CHECK(ss.pulse(SIG_A, 100, SIG_B, SIG_C));
+    plcLevel(ss, 1); CHECK(plcLog == "B1@0,");
+    plcLevel(ss, 0); plcLevel(ss, 1); advance(ss, 99); CHECK(plcLog == "B1@0,");
+    advance(ss, 1);   CHECK(plcLog == "B1@0,C0@100,");
+    advance(ss, 300); CHECK(plcLog == "B1@0,C0@100,");                 // still on: no second pulse
+    plcLevel(ss, 0); plcLevel(ss, 1); CHECK(plcLog == "B1@0,C0@100,B1@400,");
+
+    // input from a slot; one output signal carrying 1 and 0 feeds another timer
+    plcStart(ss);
+    CHECK(ss.onDelay(SS_NONE, 50, SIG_D, SIG_D));
+    CHECK(ss.offDelay(SIG_D, 30, SIG_B, SIG_C));
+    ss.setPlcInput(SIG_D, true); advance(ss, 50);
+    CHECK(plcLog == "B1@50," && ss.isPlcOn(SIG_D) && ss.isPlcOn(SIG_B));
+    ss.setPlcInput(SIG_D, false); ss.update(); advance(ss, 30);
+    CHECK(plcLog == "B1@50,C0@80," && !ss.isPlcOn(SIG_B));
+    CHECK(!ss.isPlcOn(SIG_E));                                         // no such timer
+
+    // a full queue holds the output back until there is room
+    plcStart(ss);
+    CHECK(ss.pulse(SS_NONE, 10, SIG_B));                               // no outOff
+    while (ss.queuedEvents() < SS_QUEUE_SIZE) ss.emit(SIG_E);
+    ss.setPlcInput(SIG_B, true);
+    CHECK(ss.isPlcOn(SIG_B) && plcLog.empty());
+    ss.update(); CHECK(ss.msUntilNext() == 0);                          // still to send
+    do ss.update(); while (ss.queuedEvents());                         // it goes out once there is room
+    CHECK(plcLog == "B1@0,");
+    advance(ss, 20); CHECK(plcLog == "B1@0," && !ss.isPlcOn(SIG_B));   // off, with nothing to send
+
+    Print out; ss.printSystemState(out);
+    CHECK(out.buf.find("plc timers: 1/") != std::string::npos);
+
+    // wrong arguments and a full pool
+    plcStart(ss); diagCodes.clear();
+    CHECK(!ss.onDelay(SIG_A, 0, SIG_B) && !ss.pulse(SIG_A, 10, 200) && !ss.offDelay(200, 10, SIG_B));
+    CHECK(!ss.onDelay(SIG_A, 10, SIG_B, 200) && !ss.onDelay(SIG_A, 0x80000000UL, SIG_B));
+    CHECK(sawDiag(SS_DIAG_BAD_SIGNAL));
+    for (int i = 0; i < SS_MAX_PLC_TIMERS; i++) CHECK(ss.onDelay(SIG_A, 10, SIG_B));
+    CHECK(!ss.onDelay(SIG_A, 10, SIG_B) && sawDiag(SS_DIAG_POOL_FULL));
+#else
+    SKIPPED("PLC timers");
+#endif
+}
+
+// ---------- 1.3: keypads ----------
+#if SS_ENABLE_KEYPADS
+static std::string padLog;
+static void padPress(Arg a)   { padLog += (char)a.i; }
+static void padRelease(Arg a) { padLog += '^'; padLog += (char)a.i; }
+static const uint8_t padRows[4] = { 50, 51, 52, 53 };
+static const uint8_t padCols[3] = { 54, 55, 56 };
+#endif
+
+static void test_keypads() {
+    printf("keypads: rows and columns, debounced, several keys at once\n");
+#if SS_ENABLE_KEYPADS
+    resetGlobals(); padLog.clear();
+    for (uint8_t p = 50; p <= 56; p++) { g_pinLevel[p] = HIGH; g_pinMode[p] = OUTPUT; }
+    SignalSlot ss; ss.setDiagnosticsCallback(onDiag);
+    ss.connect(SIG_A, padPress); ss.connect(SIG_B, padRelease);
+    CHECK(ss.addKeypad(padRows, 4, padCols, 3, "123456789*0#", SIG_A, SIG_B));
+    CHECK(g_pinMode[50] == INPUT_PULLUP && g_pinMode[54] == INPUT);
+    CHECK(ss.msUntilNext() <= 5);
+    mockKeypad(50, 54, true);                                          // 1
+    advance(ss, 30); CHECK(padLog.empty());                            // not settled for 30 ms yet
+    advance(ss, 10); CHECK(padLog == "1");
+    CHECK(g_pinMode[54] == INPUT && g_pinMode[55] == INPUT);           // columns let go after each scan
+    mockKeypad(50, 54, false); advance(ss, 10); mockKeypad(50, 54, true); advance(ss, 50);
+    CHECK(padLog == "1");                                              // a bounce is not a release
+    mockKeypad(51, 55, true); mockKeypad(53, 56, true); advance(ss, 50);   // 5 and # together
+    CHECK(padLog == "15#");
+    mockKeypad(50, 54, false); mockKeypad(51, 55, false); mockKeypad(53, 56, false); advance(ss, 50);
+    CHECK(padLog == "15#^1^5^#");
+
+    SignalSlot quiet;                                                  // no release signal
+    quiet.connect(SIG_A, padPress);
+    CHECK(quiet.addKeypad(padRows, 4, padCols, 3, "123456789*0#", SIG_A));
+    padLog.clear();
+    mockKeypad(52, 56, true); advance(quiet, 50); mockKeypad(52, 56, false); advance(quiet, 50);
+    CHECK(padLog == "9");
+
+    Print out; ss.printSystemState(out);
+    CHECK(out.buf.find("keypads: 1/") != std::string::npos);
+
+    diagCodes.clear();
+    CHECK(!ss.addKeypad(padRows, 4, padCols, 3, "123", SIG_A));                  // too few keys
+    CHECK(!ss.addKeypad(padRows, 0, padCols, 3, "123", SIG_A));
+    CHECK(!ss.addKeypad(padRows, 4, padCols, 9, "0123456789012345678901234567890123456", SIG_A));   // over 32
+    CHECK(!ss.addKeypad(nullptr, 4, padCols, 3, "123456789*0#", SIG_A));
+    CHECK(!ss.addKeypad(padRows, 4, padCols, 3, "123456789*0#", 200));
+    CHECK(!ss.addKeypad(padRows, 4, padCols, 3, "123456789*0#", SIG_A, 200));
+    CHECK(sawDiag(SS_DIAG_BAD_SIGNAL));
+    for (int i = 1; i < SS_MAX_KEYPADS; i++) CHECK(ss.addKeypad(padRows, 4, padCols, 3, "123456789*0#", SIG_A));
+    CHECK(!ss.addKeypad(padRows, 4, padCols, 3, "123456789*0#", SIG_A) && sawDiag(SS_DIAG_POOL_FULL));
+#else
+    SKIPPED("keypads");
+#endif
+}
+
 #if SS_ENABLE_WIDE_ARG
 static Arg lastWide;
 static void wideSlot(Arg a) { lastWide = a; cntA++; }
@@ -2008,6 +2148,8 @@ int main() {
     test_channels();
     test_commands();
     test_input_readers();
+    test_plc_timers();
+    test_keypads();
     test_watchdogs();
     test_wide_arg();
     test_names();

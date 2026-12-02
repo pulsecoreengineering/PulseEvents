@@ -49,6 +49,9 @@ void stressSteps(SSSequence& s) {
 }
 SSSequence stressSeqs[2] = { SSSequence(stressSteps), SSSequence(stressSteps) };
 #endif
+#if SS_ENABLE_KEYPADS
+const uint8_t stressRows[2] = { 10, 11 }, stressCols[2] = { 12, 13 };
+#endif
 void slotPlain()                     { fires++; if (!quiet && rnd(4) == 0) act(true); }
 void slotArg(Arg)                    { fires++; if (!quiet && rnd(4) == 0) act(true); }
 void slotCtx(void*, Arg)             { fires++; if (!quiet && rnd(4) == 0) act(true); }
@@ -56,7 +59,7 @@ void slotAll(void*, SignalId, Arg)   { fires++; }
 __attribute__((unused)) bool coin()  { return rnd(2) == 0; }
 
 void act(bool inSlot) {
-    switch (rnd(26)) {
+    switch (rnd(28)) {
         case 0:  S->emit(anyId(), Arg::Int((int32_t)rnd(1000))); break;
         case 1:  S->emitNow(anyId()); break;
         case 2:  S->emitFromISR(anyId(), Arg::Uint(rnd(1000))); break;
@@ -154,6 +157,21 @@ void act(bool inSlot) {
 #endif
                  }
                  break;
+#if SS_ENABLE_PLC_TIMERS
+        case 26: switch (rnd(5)) {
+                     case 0:  S->onDelay(coin() ? anyId() : SS_NONE, 1 + rnd(200), anyId(), coin() ? anyId() : SS_NONE); break;
+                     case 1:  S->offDelay(anyId(), 1 + rnd(200), anyId(), anyId()); break;
+                     case 2:  S->pulse(anyId(), 1 + rnd(200), anyId(), coin() ? anyId() : SS_NONE); break;
+                     case 3:  S->setPlcInput(anyId(), coin()); break;
+                     default: (void)S->isPlcOn(anyId()); break;
+                 }
+                 break;
+#endif
+#if SS_ENABLE_KEYPADS
+        case 27: if (rnd(8) == 0) S->addKeypad(stressRows, 2, stressCols, 2, "abcd", anyId(), coin() ? anyId() : SS_NONE);
+                 else mockKeypad(stressRows[rnd(2)], stressCols[rnd(2)], coin());
+                 break;
+#endif
         case 21: switch (rnd(3)) {
 #if SS_ENABLE_LAST_FIRED
                      case 0:  S->setChangesOnly(anyId(), rnd(2) == 0); (void)S->msSince(anyId()); break;

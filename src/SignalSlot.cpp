@@ -102,10 +102,10 @@ static inline void ssSetBit(uint8_t* bits, SignalId id, bool on) {
 // other settings fails to link.
 template <int A, int B, int C, int D, int E, int F, int G, int H, int I, int J, int K, int L, int M,
           int N, int O, int P, int Q, int R, int S, int T, int U, int V, int W, int X, int Y, int Z, int Z1,
-          int Z2, int Z3, int Z4, int Z5, int Z6, int Z7, int Z8, int Z9>
+          int Z2, int Z3, int Z4, int Z5, int Z6, int Z7, int Z8, int Z9, int Y1, int Y2, int Y3, int Y4>
 void SignalSlot_settings_differ_from_library<A, B, C, D, E, F, G, H, I, J, K, L, M,
                                              N, O, P, Q, R, S, T, U, V, W, X, Y, Z, Z1,
-                                             Z2, Z3, Z4, Z5, Z6, Z7, Z8, Z9>::check() {}
+                                             Z2, Z3, Z4, Z5, Z6, Z7, Z8, Z9, Y1, Y2, Y3, Y4>::check() {}
 template struct SignalSlot_settings_differ_from_library<
     SS_ENABLE_PRIORITIES, SS_ENABLE_CONSTRAINTS, SS_ENABLE_DEBOUNCING, SS_ENABLE_DEPENDENCIES,
     SS_ENABLE_SCHEDULING, SS_ENABLE_CHAINS, SS_ENABLE_RECORDING, SS_ENABLE_PERFORMANCE,
@@ -113,7 +113,8 @@ template struct SignalSlot_settings_differ_from_library<
     SS_ENABLE_TRACE, SS_ENABLE_LAST_FIRED, SS_ENABLE_URGENT, SS_ENABLE_SEQUENCES, SS_ENABLE_COMMANDS,
     SS_MAX_SIGNALS, SS_MAX_SLOTS, SS_QUEUE_SIZE, SS_MAX_SCHEDULED, SS_MAX_DEBOUNCE,
     SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING, SS_MAX_WATCHDOGS, SS_MAX_INPUTS,
-    SS_MAX_KEYS, SS_URGENT_QUEUE_SIZE, SS_MAX_SEQUENCES, SS_SEQ_MAX_WAIT, SS_MAX_COMMANDS, SS_COMMAND_LINE>;
+    SS_MAX_KEYS, SS_URGENT_QUEUE_SIZE, SS_MAX_SEQUENCES, SS_SEQ_MAX_WAIT, SS_MAX_COMMANDS, SS_COMMAND_LINE,
+    SS_ENABLE_PLC_TIMERS, SS_MAX_PLC_TIMERS, SS_ENABLE_KEYPADS, SS_MAX_KEYPADS>;
 
 bool SignalSlot::begin() { return true; }   // no hardware to initialise; kept for API familiarity
 
@@ -451,11 +452,17 @@ void SignalSlot::runUpdate() {
 #if SS_ENABLE_WATCHDOGS
     serviceWatchdogs(now);
 #endif
+#if SS_ENABLE_PLC_TIMERS
+    servicePlc(now);
+#endif
 #if SS_ENABLE_INPUTS
     if (inputPoll)   inputPoll(*this, now);
     if (analogPoll)  analogPoll(*this, now);
     if (encoderPoll) encoderPoll(*this, now);
     if (keyPoll)     keyPoll(*this, now);
+#endif
+#if SS_ENABLE_KEYPADS
+    if (keypadPoll)  keypadPoll(*this, now);
 #endif
 #if SS_ENABLE_SEQUENCES
     if (seqService)  seqService(*this, now);     // timeouts and SS_WAIT_UNTIL checks
@@ -467,6 +474,10 @@ void SignalSlot::runUpdate() {
         process(e.id, e.arg, e.depth, false);
     }
 }
+
+#if SS_ENABLE_KEYPADS
+static const uint8_t SS_KEYPAD_SCAN_MS = 5;       // keypads are scanned this often
+#endif
 
 // Time left until `due`, 0 if it has passed (rollover-safe).
 static inline uint32_t ssTimeLeft(uint32_t due, uint32_t now) {
@@ -504,6 +515,16 @@ uint32_t SignalSlot::msUntilNext() const {
 #endif
 #if SS_ENABLE_INPUTS
     if ((inputCount || keyPoll) && next > SS_INPUT_POLL_MS) next = SS_INPUT_POLL_MS;   // pins, keys and commands need reading
+#endif
+#if SS_ENABLE_KEYPADS
+    if (keypadCount && next > SS_KEYPAD_SCAN_MS) next = SS_KEYPAD_SCAN_MS;
+#endif
+#if SS_ENABLE_PLC_TIMERS
+    for (uint8_t i = 0; i < plcCount; i++) {
+        const PlcTimer& t = plc[i];
+        if (((t.flags & P_Q) != 0) != ((t.flags & P_SENT) != 0)) return 0;          // an output to send
+        if (t.flags & P_RUN) { uint32_t w = ssTimeLeft(t.due, now); if (w < next) next = w; }
+    }
 #endif
 #if SS_ENABLE_SEQUENCES
     for (uint8_t i = 0; i < seqCount; i++) {
@@ -640,6 +661,9 @@ void SignalSlot::fire(SignalId id, Arg arg, uint8_t depth, uint32_t now) {
 #endif
 #if SS_ENABLE_WATCHDOGS
     onFiredWatchdogs(id, now);
+#endif
+#if SS_ENABLE_PLC_TIMERS
+    onFiredPlc(id, arg, now);
 #endif
 #if SS_ENABLE_RECORDING
     recordEvent(id, arg, now);
@@ -1322,6 +1346,73 @@ void SignalSlot::serviceKeys(uint32_t) {
 }
 #endif
 
+#if SS_ENABLE_KEYPADS
+bool SignalSlot::addKeypad(const uint8_t* rowPins, uint8_t rows, const uint8_t* colPins, uint8_t cols,
+                           const char* keyMap, SignalRef onPress, SignalRef onRelease) {
+    if (onPress >= SS_MAX_SIGNALS || (onRelease != SS_NONE && onRelease >= SS_MAX_SIGNALS) ||
+        !rowPins || !colPins || !keyMap || rows == 0 || cols == 0 || (uint16_t)(rows * cols) > 32 ||
+        strlen(keyMap) < (size_t)(rows * cols)) {
+        diag(SS_DIAG_BAD_SIGNAL, onPress, 0);
+        return false;
+    }
+    if (keypadCount >= SS_MAX_KEYPADS) { diag(SS_DIAG_POOL_FULL, onPress, 0); return false; }
+    timingDefaults();
+    Keypad& k = keypads[keypadCount++];
+    k.rowPins   = rowPins;
+    k.colPins   = colPins;
+    k.keys      = keyMap;
+    k.raw       = 0;
+    k.stable    = 0;
+    k.changedAt = 0;
+    k.rows      = rows;
+    k.cols      = cols;
+    k.press     = onPress;
+    k.release   = onRelease;
+    for (uint8_t r = 0; r < rows; r++) setPinMode(rowPins[r], INPUT_PULLUP);
+    for (uint8_t c = 0; c < cols; c++) pinMode(colPins[c], INPUT);   // not driven until scanned
+    keypadPoll = &SignalSlot::pollKeypads;
+    return true;
+}
+
+// Drives one column LOW at a time and reads the rows: a key that is down joins
+// its row to that column. Bit r * cols + c is the key in row r, column c.
+uint32_t SignalSlot::scanKeypad(const Keypad& k) {
+    uint32_t down = 0;
+    for (uint8_t c = 0; c < k.cols; c++) {
+        uint8_t pin = k.colPins[c];
+        digitalWrite(pin, LOW);
+        pinMode(pin, OUTPUT);
+        delayMicroseconds(5);                     // let the row lines settle
+        for (uint8_t r = 0; r < k.rows; r++) {
+            if (readPin(k.rowPins[r]) == LOW) down |= (uint32_t)1 << (r * k.cols + c);
+        }
+        pinMode(pin, INPUT);                      // let go of the column
+    }
+    return down;
+}
+
+// A change is reported once the keys have read the same for the debounce time.
+void SignalSlot::serviceKeypads(uint32_t now) {
+    uint16_t t = (uint16_t)now;
+    if ((uint16_t)(t - keypadAt) < SS_KEYPAD_SCAN_MS) return;
+    keypadAt = t;
+    for (uint8_t i = 0; i < keypadCount; i++) {
+        Keypad& k = keypads[i];
+        uint32_t down = scanKeypad(k);
+        if (down != k.raw) { k.raw = down; k.changedAt = t; continue; }          // still settling
+        if (down == k.stable || (uint16_t)(t - k.changedAt) < debounceMs) continue;
+        uint32_t changed = down ^ k.stable;
+        k.stable = down;
+        for (uint8_t b = 0; b < k.rows * k.cols; b++) {
+            if (!((changed >> b) & 1)) continue;
+            SignalId sig = ((down >> b) & 1) ? k.press : k.release;
+            if (sig == SS_NONE) continue;
+            if (!enqueue(sig, Arg::Int((unsigned char)k.keys[b]), 0)) diag(SS_DIAG_QUEUE_FULL, sig, 0);
+        }
+    }
+}
+#endif
+
 // ---------------------------------------------------------------
 // Line commands: a non-blocking reader over the key stream
 // ---------------------------------------------------------------
@@ -1762,6 +1853,93 @@ void SignalSlot::serviceWatchdogs(uint32_t now) {
 #endif
 
 // ---------------------------------------------------------------
+// PLC timers
+// ---------------------------------------------------------------
+#if SS_ENABLE_PLC_TIMERS
+bool SignalSlot::addPlc(uint8_t kind, SignalRef input, uint32_t ms, SignalRef outOn, SignalRef outOff) {
+    if ((input != SS_NONE && input >= SS_MAX_SIGNALS) || outOn >= SS_MAX_SIGNALS ||
+        (outOff != SS_NONE && outOff >= SS_MAX_SIGNALS) || ms == 0 || ms > 0x7FFFFFFFUL) {
+        diag(SS_DIAG_BAD_SIGNAL, outOn, 0);
+        return false;
+    }
+    if (plcCount >= SS_MAX_PLC_TIMERS) { diag(SS_DIAG_POOL_FULL, outOn, 0); return false; }
+    PlcTimer& t = plc[plcCount++];
+    t.due    = 0;
+    t.ms     = ms;
+    t.input  = input;
+    t.outOn  = outOn;
+    t.outOff = outOff;
+    t.kind   = kind;
+    t.flags  = 0;
+    return true;
+}
+
+bool SignalSlot::onDelay(SignalRef input, uint32_t ms, SignalRef outOn, SignalRef outOff) {
+    return addPlc(PLC_ON_DELAY, input, ms, outOn, outOff);
+}
+bool SignalSlot::offDelay(SignalRef input, uint32_t ms, SignalRef outOn, SignalRef outOff) {
+    return addPlc(PLC_OFF_DELAY, input, ms, outOn, outOff);
+}
+bool SignalSlot::pulse(SignalRef input, uint32_t ms, SignalRef outOn, SignalRef outOff) {
+    return addPlc(PLC_PULSE, input, ms, outOn, outOff);
+}
+
+// Sends the output when it differs from the one last sent: outOn with value 1,
+// outOff with value 0. If the queue is full, servicePlc() tries again on the
+// next update(); an output that turned on and off again meanwhile sends nothing.
+void SignalSlot::plcSend(PlcTimer& t) {
+    bool q = (t.flags & P_Q) != 0;
+    if (q == ((t.flags & P_SENT) != 0)) return;
+    SignalId sig = q ? t.outOn : t.outOff;
+    if (sig != SS_NONE && !enqueue(sig, Arg::Int(q ? 1 : 0), 0)) return;
+    t.flags = q ? (uint8_t)(t.flags | P_SENT) : (uint8_t)(t.flags & ~P_SENT);
+}
+
+// Only a change of the input counts: on while on does nothing.
+void SignalSlot::plcInput(PlcTimer& t, bool on, uint32_t now) {
+    if (on == ((t.flags & P_IN) != 0)) return;
+    uint8_t f = on ? (uint8_t)(t.flags | P_IN) : (uint8_t)(t.flags & ~P_IN);
+    if (t.kind == PLC_ON_DELAY) {
+        if (on) { f = (uint8_t)(f | P_RUN); t.due = now + t.ms; }          // on once it stays on
+        else    f = (uint8_t)(f & ~(P_RUN | P_Q));                          // off at once
+    } else if (t.kind == PLC_OFF_DELAY) {
+        if (on) f = (uint8_t)((f | P_Q) & ~P_RUN);                          // on at once
+        else if (f & P_Q) { f = (uint8_t)(f | P_RUN); t.due = now + t.ms; } // off once it stays off
+    } else if (on && !(f & P_Q)) {                                          // pulse: starts when the input goes on
+        f = (uint8_t)(f | P_Q | P_RUN);
+        t.due = now + t.ms;
+    }
+    t.flags = f;
+    plcSend(t);
+}
+
+void SignalSlot::servicePlc(uint32_t now) {
+    for (uint8_t i = 0; i < plcCount; i++) {
+        PlcTimer& t = plc[i];
+        if ((t.flags & P_RUN) && (int32_t)(now - t.due) >= 0) {             // rollover-safe compare
+            uint8_t f = (uint8_t)(t.flags & ~P_RUN);
+            t.flags = t.kind == PLC_ON_DELAY ? (uint8_t)(f | P_Q) : (uint8_t)(f & ~P_Q);
+        }
+        plcSend(t);                                                         // also retries one held back
+    }
+}
+
+void SignalSlot::onFiredPlc(SignalId id, const Arg& arg, uint32_t now) {
+    for (uint8_t i = 0; i < plcCount; i++) if (plc[i].input == id) plcInput(plc[i], arg.u != 0, now);
+}
+
+void SignalSlot::setPlcInput(SignalRef outOn, bool on) {
+    uint32_t now = SS_MILLIS();
+    for (uint8_t i = 0; i < plcCount; i++) if (plc[i].outOn == outOn) plcInput(plc[i], on, now);
+}
+
+bool SignalSlot::isPlcOn(SignalRef outOn) const {
+    for (uint8_t i = 0; i < plcCount; i++) if (plc[i].outOn == outOn) return (plc[i].flags & P_Q) != 0;
+    return false;
+}
+#endif
+
+// ---------------------------------------------------------------
 // Performance stats
 // ---------------------------------------------------------------
 #if SS_ENABLE_PERFORMANCE
@@ -1839,6 +2017,14 @@ void SignalSlot::printSystemState(Print& out) {
     { uint8_t armed = 0; for (uint8_t i = 0; i < dogCount; i++) if (dogs[i].armed) armed++;
       out.print(F("watchdogs: ")); out.print((int)dogCount); out.print('/'); out.print((int)SS_MAX_WATCHDOGS);
       out.print(F("  armed ")); out.println((int)armed); }
+#endif
+#if SS_ENABLE_PLC_TIMERS
+    { uint8_t on = 0; for (uint8_t i = 0; i < plcCount; i++) if (plc[i].flags & P_Q) on++;
+      out.print(F("plc timers: ")); out.print((int)plcCount); out.print('/'); out.print((int)SS_MAX_PLC_TIMERS);
+      out.print(F("  on ")); out.println((int)on); }
+#endif
+#if SS_ENABLE_KEYPADS
+    out.print(F("keypads: ")); out.print((int)keypadCount); out.print('/'); out.println((int)SS_MAX_KEYPADS);
 #endif
 #if SS_ENABLE_RECORDING
     out.print(F("recording: ")); out.print(recording ? F("on") : F("off"));

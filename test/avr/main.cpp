@@ -3,6 +3,8 @@ SignalSlot ss;
 uint32_t millis() { return 0; }
 uint32_t micros() { return 0; }
 void pinMode(uint8_t, uint8_t) {}
+void digitalWrite(uint8_t, uint8_t) {}
+void delayMicroseconds(unsigned int) {}
 int digitalRead(uint8_t p) { return (PINB >> (p & 7)) & 1; }   // volatile: keeps the input code honest
 int analogRead(uint8_t) { return PINB; }
 int HardwareSerial::available() { return PINB; }
@@ -10,6 +12,9 @@ int HardwareSerial::read() { return PINB; }
 int HardwareSerial::peek() { return PINB; }
 HardwareSerial Serial;
 static void a() {}
+#if SS_ENABLE_KEYPADS
+static const uint8_t padRows[4] = { 2, 3, 4, 5 }, padCols[4] = { 6, 7, 8, 9 };
+#endif
 #if SS_ENABLE_SEQUENCES
 static void steps(SSSequence& q) {
     SS_BEGIN(q);
@@ -74,6 +79,13 @@ int main() {
 #endif
 #if SS_ENABLE_COMMANDS
     ss.onCommand(Serial, "go", 1);
+#endif
+#if SS_ENABLE_PLC_TIMERS
+    ss.onDelay(0, 500, 1, 2); ss.offDelay(1, 300, 2); ss.pulse(2, 100, 3);
+    if (PINB & 2) ss.setPlcInput(1, true);
+#endif
+#if SS_ENABLE_KEYPADS
+    ss.addKeypad(padRows, 4, padCols, 4, "123A456B789C*0#D", 0, 1);
 #endif
 #if SIZE_ALL
 #if SS_ENABLE_INPUTS

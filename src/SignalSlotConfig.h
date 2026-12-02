@@ -80,11 +80,13 @@
   #define SS_DEF_URGENT          0
   #define SS_DEF_SEQUENCES       0
   #define SS_DEF_COMMANDS        0
+  #define SS_DEF_PLC_TIMERS      0
 
   #if defined(__AVR__) && defined(RAMSTART) && defined(RAMEND) && (RAMEND - RAMSTART + 1) <= 1024
     // 1 KB of RAM or less (ATtiny85, ATtiny84, ATmega8): smaller pools and no
     // last-fired record, so most of the RAM is left for the sketch
     #define SS_DEF_LAST_FIRED      0
+    #define SS_DEF_KEYPADS         0
     #define SS_DEF_MAX_SIGNALS        8
     #define SS_DEF_MAX_SLOTS          8
     #define SS_DEF_QUEUE_SIZE         4
@@ -101,8 +103,11 @@
     #define SS_DEF_MAX_SEQUENCES      2
     #define SS_DEF_MAX_COMMANDS       4
     #define SS_DEF_COMMAND_LINE       16
+    #define SS_DEF_MAX_PLC_TIMERS     2
+    #define SS_DEF_MAX_KEYPADS        1
   #else
     #define SS_DEF_LAST_FIRED      1
+    #define SS_DEF_KEYPADS         1
     #define SS_DEF_MAX_SIGNALS        8
     #define SS_DEF_MAX_SLOTS          12
     #define SS_DEF_QUEUE_SIZE         6
@@ -119,6 +124,8 @@
     #define SS_DEF_MAX_SEQUENCES      2
     #define SS_DEF_MAX_COMMANDS       4
     #define SS_DEF_COMMAND_LINE       32
+    #define SS_DEF_MAX_PLC_TIMERS     2
+    #define SS_DEF_MAX_KEYPADS        1
   #endif
 #elif defined(SS_PRESET_SMALL)
   #define SS_DEF_PRIORITIES      1
@@ -137,6 +144,8 @@
   #define SS_DEF_URGENT          1
   #define SS_DEF_SEQUENCES       1
   #define SS_DEF_COMMANDS        1
+  #define SS_DEF_PLC_TIMERS      1
+  #define SS_DEF_KEYPADS         1
   #define SS_DEF_LAST_FIRED      1
 
   #define SS_DEF_MAX_SIGNALS        16
@@ -155,6 +164,8 @@
   #define SS_DEF_MAX_SEQUENCES      4
   #define SS_DEF_MAX_COMMANDS       8
   #define SS_DEF_COMMAND_LINE       64
+  #define SS_DEF_MAX_PLC_TIMERS     4
+  #define SS_DEF_MAX_KEYPADS        1
 #else // SS_PRESET_LARGE
   #define SS_DEF_PRIORITIES      1
   #define SS_DEF_CONSTRAINTS     1
@@ -172,6 +183,8 @@
   #define SS_DEF_URGENT          1
   #define SS_DEF_SEQUENCES       1
   #define SS_DEF_COMMANDS        1
+  #define SS_DEF_PLC_TIMERS      1
+  #define SS_DEF_KEYPADS         1
   #define SS_DEF_LAST_FIRED      1
 
   #define SS_DEF_MAX_SIGNALS        32
@@ -190,6 +203,8 @@
   #define SS_DEF_MAX_SEQUENCES      8
   #define SS_DEF_MAX_COMMANDS       16
   #define SS_DEF_COMMAND_LINE       96
+  #define SS_DEF_MAX_PLC_TIMERS     8
+  #define SS_DEF_MAX_KEYPADS        2
 #endif
 
 // ---------------------------------------------------------------
@@ -242,6 +257,16 @@
 #endif
 #ifndef SS_ENABLE_SEQUENCES
   #define SS_ENABLE_SEQUENCES    SS_DEF_SEQUENCES     // steps that wait for signals or time
+#endif
+#ifndef SS_ENABLE_PLC_TIMERS                         // onDelay(), offDelay(), pulse()
+  #define SS_ENABLE_PLC_TIMERS SS_DEF_PLC_TIMERS
+#endif
+#ifndef SS_ENABLE_KEYPADS                            // addKeypad(): row and column keypads
+  #if SS_DEF_KEYPADS && SS_ENABLE_INPUTS             // they use the inputs' timing, so off with them
+    #define SS_ENABLE_KEYPADS    1
+  #else
+    #define SS_ENABLE_KEYPADS    0
+  #endif
 #endif
 #ifndef SS_ENABLE_COMMANDS                           // onCommand(): line commands with arguments
   #if SS_DEF_COMMANDS && SS_ENABLE_INPUTS            // they share the key reader, so off with the inputs
@@ -305,6 +330,12 @@
 #ifndef SS_COMMAND_LINE
   #define SS_COMMAND_LINE      SS_DEF_COMMAND_LINE     // longest command line, in characters
 #endif
+#ifndef SS_MAX_PLC_TIMERS
+  #define SS_MAX_PLC_TIMERS    SS_DEF_MAX_PLC_TIMERS   // on-delay, off-delay and pulse timers
+#endif
+#ifndef SS_MAX_KEYPADS
+  #define SS_MAX_KEYPADS       SS_DEF_MAX_KEYPADS      // keypads added with addKeypad()
+#endif
 #ifndef SS_INPUT_POLL_MS
   #define SS_INPUT_POLL_MS     10                      // analog read interval; msUntilNext() cap with inputs
 #endif
@@ -352,6 +383,12 @@
 #if SS_MAX_COMMANDS < 1 || SS_MAX_COMMANDS > 250 || SS_COMMAND_LINE < 8 || SS_COMMAND_LINE > 250
   #error "SS_MAX_COMMANDS must be 1..250 and SS_COMMAND_LINE 8..250"
 #endif
+#if SS_MAX_PLC_TIMERS < 1 || SS_MAX_PLC_TIMERS > 250 || SS_MAX_KEYPADS < 1 || SS_MAX_KEYPADS > 8
+  #error "SS_MAX_PLC_TIMERS must be 1..250 and SS_MAX_KEYPADS 1..8"
+#endif
+#if SS_ENABLE_KEYPADS && !SS_ENABLE_INPUTS
+  #error "SS_ENABLE_KEYPADS needs SS_ENABLE_INPUTS (keypads use the inputs' timing)"
+#endif
 #if SS_ENABLE_COMMANDS && !SS_ENABLE_INPUTS
   #error "SS_ENABLE_COMMANDS needs SS_ENABLE_INPUTS (commands share the key reader)"
 #endif
@@ -384,7 +421,8 @@ template <int Priorities, int Constraints, int Debouncing, int Dependencies, int
           int Trace, int LastFired, int Urgent, int Sequences, int Commands,
           int MaxSignals, int MaxSlots, int QueueSize, int MaxScheduled, int MaxDebounce,
           int MaxDependencies, int MaxChains, int MaxChainLen, int MaxRecording, int MaxWatchdogs, int MaxInputs,
-          int MaxKeys, int UrgentQueueSize, int MaxSequences, int SeqMaxWait, int MaxCommands, int CommandLine>
+          int MaxKeys, int UrgentQueueSize, int MaxSequences, int SeqMaxWait, int MaxCommands, int CommandLine,
+          int PlcTimers, int MaxPlcTimers, int Keypads, int MaxKeypads>
 struct SignalSlot_settings_differ_from_library {
     static void check();
 };
@@ -395,6 +433,7 @@ typedef SignalSlot_settings_differ_from_library<
     SS_ENABLE_TRACE, SS_ENABLE_LAST_FIRED, SS_ENABLE_URGENT, SS_ENABLE_SEQUENCES, SS_ENABLE_COMMANDS,
     SS_MAX_SIGNALS, SS_MAX_SLOTS, SS_QUEUE_SIZE, SS_MAX_SCHEDULED, SS_MAX_DEBOUNCE,
     SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING, SS_MAX_WATCHDOGS, SS_MAX_INPUTS,
-    SS_MAX_KEYS, SS_URGENT_QUEUE_SIZE, SS_MAX_SEQUENCES, SS_SEQ_MAX_WAIT, SS_MAX_COMMANDS, SS_COMMAND_LINE> SSSettingsCheck;
+    SS_MAX_KEYS, SS_URGENT_QUEUE_SIZE, SS_MAX_SEQUENCES, SS_SEQ_MAX_WAIT, SS_MAX_COMMANDS, SS_COMMAND_LINE,
+    SS_ENABLE_PLC_TIMERS, SS_MAX_PLC_TIMERS, SS_ENABLE_KEYPADS, SS_MAX_KEYPADS> SSSettingsCheck;
 
 #endif // SIGNALSLOT_CONFIG_H

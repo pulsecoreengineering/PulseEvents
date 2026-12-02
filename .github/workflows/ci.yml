@@ -60,7 +60,7 @@ jobs:
           bash test/avr/measure.sh atmega328p  "Uno, everything on" \
             -DSS_ENABLE_CHAINS=1 -DSS_ENABLE_RECORDING=1 -DSS_ENABLE_PERFORMANCE=1 \
             -DSS_ENABLE_SLOW_WATCH=1 -DSS_ENABLE_HOOKS=1 -DSS_ENABLE_URGENT=1 -DSS_ENABLE_SEQUENCES=1 \
-            -DSS_ENABLE_COMMANDS=1
+            -DSS_ENABLE_COMMANDS=1 -DSS_ENABLE_PLC_TIMERS=1
 
   lint:
     name: Arduino Lint (Library Manager rules)

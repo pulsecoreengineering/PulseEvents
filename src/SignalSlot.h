@@ -477,6 +477,29 @@ public:
     bool isWatchdogArmed(SignalRef expected) const;
 #endif
 
+#if SS_ENABLE_PLC_TIMERS
+    // PLC timers, the TON, TOF and TP of IEC 61131-3. Each follows an input that
+    // is on or off and switches an output: outOn fires when the output turns on,
+    // and outOff, if given, when it turns off.
+    //   onDelay:  the output turns on once the input has stayed on for ms, and
+    //             off as soon as the input goes off ("open for 10 s").
+    //   offDelay: the output turns on as soon as the input goes on, and off once
+    //             the input has stayed off for ms ("run on for 30 s after").
+    //   pulse:    the output turns on when the input goes on, and off ms later,
+    //             whatever the input does meanwhile. Another pulse needs the
+    //             input to go off and on again.
+    // Each event of `input` sets the input from its value: non-zero is on, as
+    // watchPin() sends HIGH. For any other input, such as a pin that is on when
+    // LOW, or the two signals of watchAnalog(), pass SS_NONE as input and set it
+    // from a slot of your own with setPlcInput(). Inputs and outputs start off.
+    // A timer is known by its outOn signal. ms is 1 ms to about 24 days.
+    bool onDelay(SignalRef input, uint32_t ms, SignalRef outOn, SignalRef outOff = SS_NONE);
+    bool offDelay(SignalRef input, uint32_t ms, SignalRef outOn, SignalRef outOff = SS_NONE);
+    bool pulse(SignalRef input, uint32_t ms, SignalRef outOn, SignalRef outOff = SS_NONE);
+    void setPlcInput(SignalRef outOn, bool on);   // set the input of the timer with this outOn
+    bool isPlcOn(SignalRef outOn) const;          // is that timer's output on
+#endif
+
 #if SS_ENABLE_INPUTS
     // Pins and keys are read in update(), so call it every few milliseconds for
     // these to work. Pins, buttons, analog pins and encoders share SS_MAX_INPUTS
@@ -547,6 +570,22 @@ public:
     // pinMode(): set your pins up yourself. Set readers before adding inputs.
     void setPinReader(int (*read)(uint8_t pin))    { pinReader = read; }
     void setAnalogReader(int (*read)(uint8_t pin)) { analogReader = read; }
+#endif
+
+#if SS_ENABLE_KEYPADS
+    // addKeypad: a keypad of rows and columns, such as the 4x4 and 3x4 membrane
+    // keypads, scanned every 5 ms in update(). onPress fires when a key is
+    // pressed and onRelease, if given, when it is let go, each carrying the
+    // key's character (Arg::Int) from keyMap, which lists them row by row:
+    // "123A456B789C*0#D" for a 4x4. A key typed with onKey() carries its
+    // character the same way, so one slot can serve both.
+    // rowPins and colPins are arrays that must stay, such as globals. The rows
+    // are inputs with the pull-up on, read like any input (also through
+    // setPinReader()); the columns are driven LOW one at a time and must be the
+    // board's own pins. Up to 32 keys. Keys pressed together are each reported.
+    // Keys use the button debounce time (setButtonTiming, 30 ms by default).
+    bool addKeypad(const uint8_t* rowPins, uint8_t rows, const uint8_t* colPins, uint8_t cols,
+                   const char* keyMap, SignalRef onPress, SignalRef onRelease = SS_NONE);
 #endif
 
 #if SS_ENABLE_COMMANDS
@@ -713,6 +752,20 @@ private:
 #if SS_ENABLE_WATCHDOGS
     struct Watchdog { uint32_t deadline; uint32_t timeout; SignalId trigger; SignalId expected; SignalId fault; uint8_t armed; };
 #endif
+#if SS_ENABLE_PLC_TIMERS
+    // kind: PLC_ON_DELAY, PLC_OFF_DELAY or PLC_PULSE. flags: P_IN the input is
+    // on, P_Q the output is on, P_SENT the output last emitted (a full queue can
+    // hold it back), P_RUN timing until `due`.
+    enum { PLC_ON_DELAY = 0, PLC_OFF_DELAY, PLC_PULSE };
+    enum { P_IN = 1, P_Q = 2, P_SENT = 4, P_RUN = 8 };
+    struct PlcTimer { uint32_t due; uint32_t ms; SignalId input; SignalId outOn; SignalId outOff; uint8_t kind; uint8_t flags; };
+#endif
+#if SS_ENABLE_KEYPADS
+    // raw: the keys down at the last scan, stable: the keys reported down;
+    // changedAt: when raw last changed (low 16 bits of millis)
+    struct Keypad { const uint8_t* rowPins; const uint8_t* colPins; const char* keys; uint32_t raw; uint32_t stable;
+                    uint16_t changedAt; uint8_t rows; uint8_t cols; SignalId press; SignalId release; };
+#endif
 
     template <class T, void (T::*M)(Arg)>
     static void methodTrampoline(void* c, Arg a) { (static_cast<T*>(c)->*M)(a); }
@@ -771,6 +824,16 @@ private:
 #if SS_ENABLE_WATCHDOGS
     Watchdog dogs[SS_MAX_WATCHDOGS] {};
     uint8_t  dogCount {};
+#endif
+#if SS_ENABLE_PLC_TIMERS
+    PlcTimer plc[SS_MAX_PLC_TIMERS] {};
+    uint8_t  plcCount {};
+#endif
+#if SS_ENABLE_KEYPADS
+    Keypad   keypads[SS_MAX_KEYPADS] {};
+    uint8_t  keypadCount {};
+    uint16_t keypadAt {};                  // when the keypads were last scanned (low 16 bits of millis)
+    void   (*keypadPoll)(SignalSlot&, uint32_t) = nullptr;   // set by the first addKeypad()
 #endif
 #if SS_ENABLE_INPUTS
     Input    inputs[SS_MAX_INPUTS] {};
@@ -916,6 +979,18 @@ private:
 #if SS_ENABLE_WATCHDOGS
     void serviceWatchdogs(uint32_t now);
     void onFiredWatchdogs(SignalId id, uint32_t now);
+#endif
+#if SS_ENABLE_PLC_TIMERS
+    bool addPlc(uint8_t kind, SignalRef input, uint32_t ms, SignalRef outOn, SignalRef outOff);
+    void plcInput(PlcTimer& t, bool on, uint32_t now);
+    void plcSend(PlcTimer& t);
+    void servicePlc(uint32_t now);
+    void onFiredPlc(SignalId id, const Arg& arg, uint32_t now);
+#endif
+#if SS_ENABLE_KEYPADS
+    uint32_t scanKeypad(const Keypad& k);
+    void serviceKeypads(uint32_t now);
+    static void pollKeypads(SignalSlot& s, uint32_t now) { s.serviceKeypads(now); }
 #endif
 };
 

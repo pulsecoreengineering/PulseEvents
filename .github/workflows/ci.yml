@@ -116,6 +116,8 @@ jobs:
             - source-path: ./
             - name: DHT sensor library
             - name: Adafruit Unified Sensor
+            - name: LiquidCrystal I2C
+            - name: Adafruit SSD1306
           sketch-paths: |
             - examples
           enable-warnings-report: true

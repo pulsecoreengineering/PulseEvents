@@ -19,6 +19,7 @@ typedef void (*MockDelayFn)(uint32_t ms);
 inline MockDelayFn& mockDelayHook() { static MockDelayFn hook = nullptr; return hook; }
 inline void delay(unsigned long ms) { if (mockDelayHook()) mockDelayHook()((uint32_t)ms); else g_millis += (uint32_t)ms; }
 
+#define constrain(x, low, high) ((x) < (low) ? (low) : ((x) > (high) ? (high) : (x)))
 #define HIGH 1
 #define LOW 0
 #define INPUT 0
@@ -40,6 +41,11 @@ inline void digitalWrite(uint8_t p, uint8_t v) { g_pinLevel[p & 63] = v; }
 #define CHANGE 1
 #define FALLING 2
 #define RISING 3
+// Called by the example runner when the sketch ends: the display stand-ins use
+// it to print what is on the screen
+typedef void (*MockEndFn)();
+inline MockEndFn& mockEndHook() { static MockEndFn hook = nullptr; return hook; }
+
 // Interrupts attached to pins: the example runner calls them when it changes a pin
 struct MockIsr { void (*fn)(); int mode; };
 inline MockIsr* mockIsrs() { static MockIsr isr[64] = {}; return isr; }

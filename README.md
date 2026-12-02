@@ -522,7 +522,110 @@ for `addButton()`.
 The encoder is read in `update()`, so turning it fast while `loop()` is busy can lose clicks. For
 a knob turned by hand, a `loop()` without long delays is fast enough.
 
-### 7. Inputs on an expander
+### 7. Show values on a display
+
+Drawing on a display is slow: a 16x2 LCD takes a few milliseconds per line, and an SSD1306 OLED
+about 25 ms for each screen. Nothing else runs while it draws, so a slot that draws on every
+change makes the whole sketch slow, and an encoder turned meanwhile loses steps. Keep the drawing
+in one place instead. Slots only change values and mark what changed, and the first change asks
+for one redraw 100 ms later, which draws everything that changed in the meantime:
+
+```cpp
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <SignalSlot.h>
+
+enum Sig : SignalId { SIG_READ, SIG_TURN, SIG_REDRAW, SIG_COUNT };
+static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+
+SignalSlot ss;
+LiquidCrystal_I2C lcd(0x27, 16, 2);    // I2C address (some modules use 0x3F), 16 x 2
+
+// What the screen shows. Slots change these values; only redraw() uses the LCD.
+int reading = 0;
+int setpoint = 25;
+
+const uint8_t LINE_READING = 1, LINE_SET = 2;
+uint8_t dirty = 0;                     // the lines that changed since the last redraw
+bool redrawWaiting = false;
+
+void changed(uint8_t lines) {          // call after changing anything shown
+  dirty |= lines;
+  if (!redrawWaiting) {                // one redraw, 100 ms after the first change
+    redrawWaiting = true;
+    ss.after(100, SIG_REDRAW);
+  }
+}
+
+void redraw() {
+  redrawWaiting = false;
+  if (dirty & LINE_READING) {
+    lcd.setCursor(0, 0);
+    lcd.print("Reading ");
+    lcd.print(reading);
+    lcd.print("     ");                // spaces wipe out a longer old value
+  }
+  if (dirty & LINE_SET) {
+    lcd.setCursor(0, 1);
+    lcd.print("Set     ");
+    lcd.print(setpoint);
+    lcd.print("     ");
+  }
+  dirty = 0;
+}
+
+void readSensor() {
+  int r = analogRead(A0);
+  if (r != reading) {
+    reading = r;
+    changed(LINE_READING);
+  }
+}
+
+void onTurn(Arg a) {                   // +1 or -1 per click of the encoder
+  setpoint += a.i;
+  changed(LINE_SET);
+}
+
+void setup() {
+  lcd.init();
+  lcd.backlight();
+  ss.connect(SIG_READ, readSensor);
+  ss.connect(SIG_TURN, onTurn);
+  ss.connect(SIG_REDRAW, redraw);
+  ss.every(500, SIG_READ);             // read A0 twice a second
+  ss.addEncoder(2, 3, SIG_TURN);       // encoder CLK on pin 2, DT on pin 3
+  changed(LINE_READING | LINE_SET);    // draw the whole screen once
+}
+
+void loop() {
+  ss.update();
+}
+```
+
+It needs the "LiquidCrystal I2C" library by Frank de Brabander. The screen is redrawn at most 10
+times a second, always shows the latest values, and is left alone while nothing changes. Two
+quick clicks of the encoder give one redraw of one line. `setThrottle()` would not do here,
+because it drops the last change, and neither would `setDebounce()`, which waits until the
+changes stop, so a knob that keeps turning would never be shown.
+
+The same pattern works on other displays:
+
+- An OLED with a screen buffer, such as the SSD1306 with the Adafruit or U8g2 library, sends the
+  whole screen on every redraw, so keep the limit of 10 a second or lower. Draw everything in
+  `redraw()` and skip the `dirty` lines.
+- On a TFT, draw only the regions that changed, and never clear the whole screen.
+- An e-paper screen takes seconds to refresh but only holds its BUSY pin while it does. If your
+  driver can start a refresh without waiting, a sequence can wait for the pin with
+  `SS_WAIT_UNTIL(seq, 20000, digitalRead(BUSY_PIN) == LOW)` while the rest keeps running.
+- Values from an interrupt or from the other core of an ESP32 go through an `SSMailbox`; the
+  slot that reads it calls `changed()`.
+- For a menu, keep the menu's position in variables that the encoder and button slots change,
+  and draw it in `redraw()`.
+
+The DisplayLCD example is a thermostat on a 16x2 LCD, and DisplayOLED shows a knob on an SSD1306.
+
+### 8. Inputs on an expander
 
 Buttons and switches do not have to sit on the board's own pins. Give SignalSlot a function that
 reads a pin, and every input reads through it. Number the extra pins as you like, for example
@@ -588,7 +691,7 @@ pins you use yourself. `setAnalogReader()` does the same for analog pins, for an
 multiplexer such as the CD74HC4067 or an external converter. An Uno has room for 3 inputs; set
 `SS_MAX_INPUTS` for more. The Expander example reads a PCF8574 I2C expander instead.
 
-### 8. Keys from the Serial Monitor
+### 9. Keys from the Serial Monitor
 
 `onKey()` turns a key typed in the Serial Monitor into a signal. It helps to test a sketch before
 the buttons are wired:
@@ -628,7 +731,7 @@ Type `s` and press Enter, and SIG_START fires. The event carries the key (`a.i`)
 every key that has no signal of its own, line endings excepted. An Uno has room for 4 keys, a
 Mega for 8 and 32-bit boards for 16.
 
-### 9. Commands with numbers
+### 10. Commands with numbers
 
 `onKey()` reads single keys. For commands with values after them, such as `speed 250` or
 `goto 10 -2.5`, use `onCommand()`. Its slot gets what was typed after the name as text, and
@@ -705,7 +808,7 @@ commands are on, as soon as they are typed, even in the middle of a line, so giv
 no command uses, such as `!` or `?`. Commands are off on the Uno to save memory, and on for the
 Mega, Nano Every and 32-bit boards. The Commands example is a small console with help.
 
-### 10. Ignore bursts (debounce)
+### 11. Ignore bursts (debounce)
 
 `setDebounce()` does the same waiting as a button for any signal, whoever emits it: the signal
 fires once, a set time after the last event of a burst, with the last value. Here `loop()` reads a
@@ -746,7 +849,7 @@ void loop() {
 Use it for a sensor that sends many readings in a row, or a switch you read yourself. Buttons
 added with `addButton()` are already debounced.
 
-### 11. Limit how often, and when, something runs
+### 12. Limit how often, and when, something runs
 
 A throttle lets a signal through at most once in a given time: `ss.setThrottle(SIG_REPORT, 1000)`
 lets SIG_REPORT through at most once per second. The first one passes right away; the rest are
@@ -805,7 +908,7 @@ waits for things to go quiet and then fires once with the last value. Throttle f
 event at once and ignores the rest for a while. Events that a rule drops are counted:
 `ss.getBlockedCount(SIG_REPORT)` tells you how many.
 
-### 12. How long ago did it happen
+### 13. How long ago did it happen
 
 SignalSlot remembers when each signal last fired, and with what value. This sketch warns when a
 door has been open for more than a minute:
@@ -845,7 +948,7 @@ void loop() {
 slot is connected to it, as SIG_DOOR here. Only events that fire count: one that a rule blocks
 changes neither value.
 
-### 13. Allow B only after A (dependencies)
+### 14. Allow B only after A (dependencies)
 
 A machine must not run before it has found its home position:
 
@@ -884,7 +987,7 @@ Two optional values change how long SIG_HOMED counts. With
 An event that a rule blocks does not count as having happened. If SIG_HOMED is throttled and gets
 dropped, SIG_RUN stays blocked.
 
-### 14. Notice when something does not happen (watchdogs)
+### 15. Notice when something does not happen (watchdogs)
 
 Some faults show up as silence: a valve was told to open, but its limit switch never reports that
 it did. A watchdog waits for the second event and complains if it does not come in time.
@@ -931,7 +1034,7 @@ pass without one. The timer first starts at the first SIG_SENSOR_DATA; call
 As with dependencies, only events that actually fire count: a blocked SIG_VALVE_OPEN does not
 start the timer. An Uno has room for 2 watchdogs, a Mega for 4 and 32-bit boards for 8.
 
-### 15. One event starts others (chains)
+### 16. One event starts others (chains)
 
 A chain emits other signals when one fires, each after its own delay.
 
@@ -970,7 +1073,7 @@ Chains are off on the Uno to save memory, so on an Uno this sketch stops with th
 [Changing a setting](#changing-a-setting) shows how to turn them on. Each step's delay can be up
 to 65,535 ms.
 
-### 16. Steps that wait (sequences)
+### 17. Steps that wait (sequences)
 
 Some jobs are a row of steps that each wait for something: open a valve, wait until the tank is
 full, close the valve, wait 2 seconds, start the pump. With slots alone, every wait needs a flag
@@ -1051,7 +1154,7 @@ conditions and decide what to do next. The Sequence example homes a machine axis
 switch. Sequences are off on the Uno. On the Mega and Nano Every 4 can be started, and 8 on 32-bit
 boards (`SS_MAX_SEQUENCES`). Each `SSSequence` takes about 22 bytes.
 
-### 17. Events from interrupts
+### 18. Events from interrupts
 
 An interrupt function must be short and must not use `Serial`. Inside it, call `emitFromISR()`:
 it only writes the event down, and your slots run later in `update()`, where they can do anything.
@@ -1097,7 +1200,7 @@ When only the newest value matters, such as an encoder position or a sensor read
 new one replaces the value of the waiting one instead of taking another place, so a fast source
 cannot fill the queue.
 
-### 18. Urgent events
+### 19. Urgent events
 
 Events run in the order they were emitted. For an emergency stop that is not good enough: if ten
 events are already waiting, the stop waits behind them, and if the queue is full it is lost. Mark
@@ -1160,7 +1263,7 @@ bouncing contact queues the stop only once. The UrgentStop example shows the dif
 job of moves and a button on an interrupt. Urgent signals are off on the Uno, and on for the
 Mega, Nano Every and 32-bit boards.
 
-### 19. Data bigger than one value (channels and mailboxes)
+### 20. Data bigger than one value (channels and mailboxes)
 
 An event carries 4 bytes. For more, such as a position on three axes, a CAN frame or a set of
 readings, use a channel or a mailbox:
@@ -1251,7 +1354,7 @@ byte, so it must not hold pointers to its own data, as a `String` does. Channels
 work on every board, the Uno included, with no setting. Each takes the size of its values and a
 few bytes more.
 
-### 20. Run the slots right now
+### 21. Run the slots right now
 
 `emit()` waits for the next `update()`. `emitNow()` runs the slots immediately, before it returns.
 Use it from normal code only, never from an interrupt.
@@ -1290,7 +1393,7 @@ void loop() {
 If slots keep calling `emitNow()` inside each other, SignalSlot stops after 8 levels so the stack
 cannot overflow, and `emitNow()` returns `false`.
 
-### 21. More ways to connect slots
+### 22. More ways to connect slots
 
 Several slots can share one signal. Give a priority as the last value to choose the order: higher
 runs first, the default is 5, and equal priorities run in the order you connected them.
@@ -1338,7 +1441,7 @@ finished.
 then removes itself. `ss.mute(SIG_X)` makes a signal do nothing until `ss.unmute(SIG_X)`; its
 slots stay connected.
 
-### 22. Record and play back
+### 23. Record and play back
 
 SignalSlot can record the events that fire, with their timing, and replay them later. This helps
 when you test a sketch: record a sequence once, then replay it as often as you like.
@@ -1381,7 +1484,7 @@ Playback runs inside `update()`, so the rest of the sketch keeps working while i
 is off on the Uno to save memory, so there the sketch stops with the message above;
 [Changing a setting](#changing-a-setting) shows how to turn it on.
 
-### 23. Sleep while nothing is due
+### 24. Sleep while nothing is due
 
 `ss.msUntilNext()` tells you how many milliseconds can pass before `update()` has timed work again:
 a schedule, a debounce, a playback step or a watchdog. It returns 0 when there is work right now,
@@ -1428,8 +1531,8 @@ that interrupt. `update()` runs straight after waking, so the event is handled.
 
 The examples follow the steps above. Open them under **File > Examples > SignalSlot**. Most need
 no wiring: you type a letter in the Serial Monitor (115200 baud) to make things happen. Buttons
-needs a push button, Analog and Sensor a knob (potentiometer), DHT22 and SHT31 their sensor, and
-Expander a PCF8574 module.
+needs a push button, Analog and Sensor a knob (potentiometer), DHT22 and SHT31 their sensor,
+Expander a PCF8574 module, and DisplayLCD and DisplayOLED their display.
 
 | Example | What it shows |
 |---|---|
@@ -1441,6 +1544,8 @@ Expander a PCF8574 module.
 | Analog | An LED that switches at two levels of a knob, and the knob's reading as it moves. |
 | Encoder | A number set with a rotary encoder, two repeat buttons or the + and - keys. |
 | Expander | Buttons on a PCF8574 I2C port expander, read like the board's own pins. |
+| DisplayLCD | A thermostat on a 16x2 I2C LCD, redrawn only when something changed. Needs "LiquidCrystal I2C". |
+| DisplayOLED | A knob as a number and a bar on an SSD1306 OLED, at most 10 redraws a second. Needs "Adafruit SSD1306". |
 | Commands | A serial console: commands with numbers, help, and unknown commands. Off on the Uno. |
 | Sensor | A reading on a timer, passed on only when it changes, and how long ago it changed. |
 | DHT22 | A slow, blocking sensor read kept in one slot on a timer, its values as events, and a watchdog for a dead sensor. Needs the Adafruit "DHT sensor library". |

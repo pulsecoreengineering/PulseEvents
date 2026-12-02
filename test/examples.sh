@@ -66,6 +66,12 @@ run TimerControl 17000 "{100,'+',0,0},{200,'+',0,0},{300,'-',0,0},{400,'b',0,0},
                       "The screen is off." "Screen on"
 run Expander    3000  "{100,0,100,0},{200,0,100,1},{600,0,101,0},{1600,0,101,1},{2000,0,4,0},{2100,0,4,1}" \
                       "P0: click" "P1: long press" "pin 4: click"
+run DisplayLCD  1200  "{0,1,A0,153}" "LCD: [Temp 24.8 C     |Set 22 C  off   ]  lines drawn: 2"
+# two encoder clicks 20 ms apart give one redraw of one line; + turns the heater on
+run DisplayLCD  3500  "{0,1,A0,153},{1500,0,2,0},{1502,0,3,0},{1504,0,2,1},{1506,0,3,1},{1520,0,2,0},{1522,0,3,0},{1524,0,2,1},{1526,0,3,1},{2500,'+',0,0},{2600,1,A0,133}" \
+                      "Temp 15.0 C" "Set 25 C  heat" "lines drawn: 5"
+# the knob sends dozens of readings while it moves; the screen gets 6 frames
+run DisplayOLED 3000  "{0,1,A0,0},{500,1,A0,300},{520,1,A0,600},{540,1,A0,900},{560,1,A0,1000}" "OLED: [998|redraws 6]  frames: 6"
 # With the Uno's settings: the pools are big enough for the examples that use the
 # most inputs and keys, and the two examples for features that are off there say so
 CONFIG=-DSS_PRESET_TINY run Encoder     3000 "{100,'+',0,0},{400,0,2,0},{402,0,3,0},{404,0,2,1},{406,0,3,1},{600,0,5,0},{1300,0,5,1}" \
@@ -83,6 +89,8 @@ CONFIG=-DSS_PRESET_TINY run Commands  100 "{0,0,0,0}" "Commands are turned off o
 CONFIG=-DSS_PRESET_TINY run TimerControl 2000 "{100,'+',0,0},{300,'b',0,0}" "Blinking every 500 ms" "beep"
 CONFIG=-DSS_PRESET_TINY run Expander  2000 "{100,0,100,0},{200,0,100,1},{600,0,4,0},{1500,0,4,1}" "P0: click" "pin 4: long press"
 CONFIG=-DSS_PRESET_TINY run Channels  1100 "{500,0,2,0},{700,'p',0,0}" "Pulse 1 at 500000 us" "Pulse 2 at 700000 us"
+CONFIG=-DSS_PRESET_TINY run DisplayLCD 3500 "{0,1,A0,153},{2500,'+',0,0},{2600,1,A0,133}" "Set 23 C  heat" "lines drawn: 5"
+CONFIG=-DSS_PRESET_TINY run DisplayOLED 3000 "{0,1,A0,0},{500,1,A0,1000}" "OLED: [1000|redraws"
 CONFIG=-DSS_PRESET_TINY run Chains    100 "{0,0,0,0}" "Chains are turned off on this board"
 CONFIG=-DSS_PRESET_TINY run Recording 100 "{0,0,0,0}" "Recording is turned off on this board"
 exit $failed

@@ -62,5 +62,6 @@ int main() {
         loop();
         if (g_millis == before) g_millis++;                     // a loop() that did not sleep: 1 ms
     }
+    if (mockEndHook()) mockEndHook()();                         // what a display shows at the end
     fputs(Serial.buf.c_str(), stdout);
 }

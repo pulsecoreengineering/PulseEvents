@@ -6,7 +6,8 @@ cd "$(dirname "$0")" || exit 1
 OFF="-DSS_ENABLE_PRIORITIES=0 -DSS_ENABLE_CONSTRAINTS=0 -DSS_ENABLE_DEBOUNCING=0 -DSS_ENABLE_DEPENDENCIES=0
      -DSS_ENABLE_SCHEDULING=0 -DSS_ENABLE_CHAINS=0 -DSS_ENABLE_RECORDING=0 -DSS_ENABLE_PERFORMANCE=0
      -DSS_ENABLE_SLOW_WATCH=0 -DSS_ENABLE_HOOKS=0 -DSS_ENABLE_WATCHDOGS=0 -DSS_ENABLE_INPUTS=0
-     -DSS_ENABLE_TRACE=0 -DSS_ENABLE_LAST_FIRED=0"
+     -DSS_ENABLE_TRACE=0 -DSS_ENABLE_LAST_FIRED=0 -DSS_ENABLE_URGENT=0 -DSS_ENABLE_SEQUENCES=0
+     -DSS_ENABLE_COMMANDS=0"
 configs=(
   ""                                                    # LARGE preset, everything on
   "-DSS_PRESET_TINY"
@@ -26,6 +27,10 @@ configs=(
   "-DSS_ENABLE_INPUTS=0"
   "-DSS_ENABLE_TRACE=0"
   "-DSS_ENABLE_LAST_FIRED=0"                            # the throttle keeps its own fire times
+  "-DSS_ENABLE_URGENT=0"
+  "-DSS_ENABLE_SEQUENCES=0"
+  "-DSS_ENABLE_COMMANDS=0"
+  "-DSS_PRESET_TINY -DSS_ENABLE_URGENT=1 -DSS_ENABLE_SEQUENCES=1 -DSS_ENABLE_COMMANDS=1"   # off on TINY by default
   "-DSS_ENABLE_WIDE_ARG=1"                              # off by default, so turn it on here
   "-DSS_PRESET_TINY -DSS_ENABLE_WIDE_ARG=1"
   "$(echo $OFF)"                                        # core only

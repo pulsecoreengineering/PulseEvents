@@ -51,6 +51,10 @@ void printSettings() {
   show(F("SS_MAX_WATCHDOGS"), SS_MAX_WATCHDOGS);
   show(F("SS_MAX_INPUTS"), SS_MAX_INPUTS);
   show(F("SS_MAX_KEYS"), SS_MAX_KEYS);
+  show(F("SS_URGENT_QUEUE_SIZE"), SS_URGENT_QUEUE_SIZE);
+  show(F("SS_MAX_SEQUENCES"), SS_MAX_SEQUENCES);
+  show(F("SS_MAX_COMMANDS"), SS_MAX_COMMANDS);
+  show(F("SS_COMMAND_LINE"), SS_COMMAND_LINE);
 
   Serial.println(F("Features:"));
   feature(F("SS_ENABLE_PRIORITIES"), SS_ENABLE_PRIORITIES);
@@ -67,6 +71,9 @@ void printSettings() {
   feature(F("SS_ENABLE_INPUTS"), SS_ENABLE_INPUTS);
   feature(F("SS_ENABLE_TRACE"), SS_ENABLE_TRACE);
   feature(F("SS_ENABLE_LAST_FIRED"), SS_ENABLE_LAST_FIRED);
+  feature(F("SS_ENABLE_URGENT"), SS_ENABLE_URGENT);
+  feature(F("SS_ENABLE_SEQUENCES"), SS_ENABLE_SEQUENCES);
+  feature(F("SS_ENABLE_COMMANDS"), SS_ENABLE_COMMANDS);
   feature(F("SS_ENABLE_WIDE_ARG"), SS_ENABLE_WIDE_ARG);
 
   Serial.println(F("Timing and limits:"));
@@ -75,6 +82,7 @@ void printSettings() {
   show(F("SS_MAX_CHAIN_DEPTH"), SS_MAX_CHAIN_DEPTH);
   show(F("SS_MAX_NESTING"), SS_MAX_NESTING);
   show(F("SS_MAX_EVENTS_PER_UPDATE"), SS_MAX_EVENTS_PER_UPDATE);
+  show(F("SS_SEQ_MAX_WAIT"), SS_SEQ_MAX_WAIT);
 
   Serial.print(F("A SignalSlot object takes "));
   Serial.print((unsigned)sizeof(SignalSlot));

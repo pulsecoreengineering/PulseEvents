@@ -13,7 +13,11 @@ inline uint32_t micros()  { static uint32_t extra = 0; extra += g_micros_step; r
 inline void noInterrupts() {}
 inline void interrupts()   {}
 inline void yield() {}
-inline void delay(unsigned long ms) { g_millis += (uint32_t)ms; }   // time passes at once
+// delay(): time passes at once, unless the example runner sets a hook that
+// lets pins change and interrupts run during the wait, as on a real board
+typedef void (*MockDelayFn)(uint32_t ms);
+inline MockDelayFn& mockDelayHook() { static MockDelayFn hook = nullptr; return hook; }
+inline void delay(unsigned long ms) { if (mockDelayHook()) mockDelayHook()((uint32_t)ms); else g_millis += (uint32_t)ms; }
 
 #define HIGH 1
 #define LOW 0
@@ -36,8 +40,11 @@ inline void digitalWrite(uint8_t p, uint8_t v) { g_pinLevel[p & 63] = v; }
 #define CHANGE 1
 #define FALLING 2
 #define RISING 3
-inline void attachInterrupt(uint8_t, void (*)(), int) {}
-inline void detachInterrupt(uint8_t) {}
+// Interrupts attached to pins: the example runner calls them when it changes a pin
+struct MockIsr { void (*fn)(); int mode; };
+inline MockIsr* mockIsrs() { static MockIsr isr[64] = {}; return isr; }
+inline void attachInterrupt(uint8_t p, void (*fn)(), int mode) { mockIsrs()[p & 63].fn = fn; mockIsrs()[p & 63].mode = mode; }
+inline void detachInterrupt(uint8_t p) { mockIsrs()[p & 63].fn = nullptr; }
 #define digitalPinToInterrupt(p) (p)
 
 #define F(x) (reinterpret_cast<const __FlashStringHelper*>(x))

@@ -100,8 +100,163 @@ enum SSDiag {
     SS_DIAG_BAD_SIGNAL   = 4,   // id >= SS_MAX_SIGNALS, or another argument out of range
     SS_DIAG_POOL_FULL    = 5,   // slot / dependency / chain / debounce / input / key pool is full
     SS_DIAG_SCHED_FULL   = 6,   // scheduler table full
-    SS_DIAG_WATCHDOG     = 7    // a watchdog ran out; id = the signal it waited for
+    SS_DIAG_WATCHDOG     = 7,   // a watchdog ran out; id = the signal it waited for
+    SS_DIAG_LINE_TOO_LONG = 8   // a command line longer than SS_COMMAND_LINE was dropped
 };
+
+// Members that interrupts call must be inlined into them, not called in flash.
+#define SS_INLINE inline __attribute__((always_inline))
+
+// ---------------------------------------------------------------
+// Channels and mailboxes: data bigger than an Arg, passed by copy
+// ---------------------------------------------------------------
+// The work is done here, once, for every type; the templates below only pass
+// the sizes. Safe from interrupts and from the other core (ESP32, Pico).
+struct SSRingState { uint8_t head; uint8_t count; uint8_t peak; uint16_t dropped; };
+bool     ssRingPush(SSRingState& r, uint8_t* buf, uint8_t size, uint8_t capacity, const void* item);
+bool     ssRingPop(SSRingState& r, uint8_t* buf, uint8_t size, uint8_t capacity, void* item);
+uint16_t ssRingDropped(const SSRingState& r);
+void     ssRingClear(SSRingState& r);
+struct SSBoxState { uint16_t version; uint16_t seen; };
+void     ssBoxWrite(SSBoxState& b, uint8_t* buf, uint8_t size, const void* item);
+bool     ssBoxRead(SSBoxState& b, const uint8_t* buf, uint8_t size, void* item, uint16_t& seen);
+uint16_t ssBoxVersion(const SSBoxState& b);
+
+// A queue of N values of type T, for data that does not fit an Arg: a position,
+// a CAN frame, a block of samples. push() copies a value in and pop() copies the
+// oldest one out, so nobody keeps a pointer to the other side's memory. Both are
+// safe from interrupts and from the other core. A full channel refuses the value
+// and counts it in dropped(). The usual pattern: whoever has the data pushes it
+// and emits a signal; the slot for that signal pops everything waiting.
+// T must be a plain struct or number (copied byte by byte), up to 255 bytes.
+template <class T, uint8_t N>
+class SSChannel {
+    static_assert(N >= 1, "a channel needs at least one place");
+    static_assert(sizeof(T) <= 255, "a channel item can be at most 255 bytes");
+public:
+    constexpr SSChannel() {}
+    SS_INLINE bool push(const T& v) { return ssRingPush(st_, bytes(), (uint8_t)sizeof(T), N, &v); }
+    SS_INLINE bool pop(T& v)        { return ssRingPop(st_, bytes(), (uint8_t)sizeof(T), N, &v); }
+    uint8_t  count() const    { return st_.count; }
+    bool     isEmpty() const  { return st_.count == 0; }
+    uint8_t  capacity() const { return N; }
+    uint8_t  peak() const     { return st_.peak; }        // most values waiting at once
+    uint16_t dropped() const  { return ssRingDropped(st_); }
+    void     clear()          { ssRingClear(st_); }
+private:
+    SS_INLINE uint8_t* bytes() { return reinterpret_cast<uint8_t*>(buf_); }
+    T buf_[N] {};
+    SSRingState st_ {};
+};
+
+// The latest value of type T, for state where only the newest value counts: a
+// position, a set point, the last sample. write() replaces it; read() copies it
+// out and returns true if it changed since the last read(). Safe from interrupts
+// and from the other core. Several readers can each keep their own place with
+// read(v, seen), starting from seen = 0.
+template <class T>
+class SSMailbox {
+    static_assert(sizeof(T) <= 255, "a mailbox value can be at most 255 bytes");
+public:
+    constexpr SSMailbox() {}
+    SS_INLINE void write(const T& v)            { ssBoxWrite(st_, bytes(), (uint8_t)sizeof(T), &v); }
+    SS_INLINE bool read(T& v)                   { return ssBoxRead(st_, bytes(), (uint8_t)sizeof(T), &v, st_.seen); }
+    SS_INLINE bool read(T& v, uint16_t& seen)   { return ssBoxRead(st_, bytes(), (uint8_t)sizeof(T), &v, seen); }
+    uint16_t version() const  { return ssBoxVersion(st_); }   // counts the writes; 0 = never written
+    bool     hasValue() const { return version() != 0; }
+private:
+    SS_INLINE uint8_t* bytes() { return reinterpret_cast<uint8_t*>(&buf_); }
+    T buf_ {};
+    SSBoxState st_ {};
+};
+
+#if SS_ENABLE_SEQUENCES
+// ---------------------------------------------------------------
+// Sequences: steps that wait, written as straight-line code
+// ---------------------------------------------------------------
+static const uint32_t SS_FOREVER = 0xFFFFFFFFUL;   // a wait with no time limit
+
+// A sequence is a function that runs step by step. At each wait it returns, and
+// the bus calls it again when the wait is over, so it continues at that step:
+//
+//   SSSequence homing(homingSteps);           // a global, like the bus
+//   void homingSteps(SSSequence& seq) {
+//     SS_BEGIN(seq);
+//     ss.emit(SIG_SEEK);
+//     SS_AWAIT(seq, 5000, SIG_LIMIT);          // the limit switch, or 5 s
+//     if (seq.timedOut()) { ss.emit(SIG_ALARM); SS_EXIT(seq); }
+//     SS_DELAY(seq, 200);
+//     SS_END(seq);
+//   }
+//   ss.startSequence(homing);
+//
+// Rules, because the function really returns at every wait:
+// - Values that must survive a wait go in globals or statics, not locals. A
+//   local declared before a wait in the same block is a compile error
+//   ("jump to case label").
+// - The SS_ macros go in the sequence function itself, not in functions it
+//   calls, at most one per line, and not inside a switch statement.
+struct SSSequence {
+    typedef void (*Body)(SSSequence&);
+    constexpr explicit SSSequence(Body body) : body_(body) {}
+
+    bool     isRunning() const { return state_ != IDLE; }
+    bool     timedOut() const  { return result_ == SS_NONE; }   // the last wait ran out of time
+    SignalId signal() const    { return result_; }               // the signal that ended the last SS_AWAIT
+    Arg      arg() const       { return arg_; }                  // the value that signal carried
+
+    // ---- for the SS_ macros and the bus; not meant to be called directly ----
+    enum { IDLE = 0, RUN, WAIT, POLL };
+    enum { F_DEADLINE = 1, F_ALL = 2 };
+    template <class... T> void awaitAny_(uint32_t ms, T... ids) {
+        static_assert(sizeof...(T) >= 1 && sizeof...(T) <= SS_SEQ_MAX_WAIT, "SS_AWAIT names 1 to SS_SEQ_MAX_WAIT signals");
+        const SignalId list[] = { static_cast<SignalId>(ids)... };   // numbers, enums and enum classes
+        setWait_(ms, 0, list, (uint8_t)sizeof...(T));
+    }
+    template <class... T> void awaitAll_(uint32_t ms, T... ids) {
+        static_assert(sizeof...(T) >= 1 && sizeof...(T) <= SS_SEQ_MAX_WAIT, "SS_AWAIT_ALL names 1 to SS_SEQ_MAX_WAIT signals");
+        const SignalId list[] = { static_cast<SignalId>(ids)... };   // numbers, enums and enum classes
+        setWait_(ms, F_ALL, list, (uint8_t)sizeof...(T));
+    }
+    void delay_(uint32_t ms) { setWait_(ms, 0, nullptr, 0); }
+    void setWait_(uint32_t ms, uint8_t flags, const SignalId* ids, uint8_t count);
+    void poll_(uint32_t ms);
+    bool pollExpired_() const;
+    void pollEnd_(bool ok);
+
+    Body     body_;
+    uint32_t deadline_ {};
+    Arg      arg_ {};
+    uint16_t line_ {};
+    uint8_t  state_ {};
+    uint8_t  flags_ {};
+    uint8_t  count_ {};
+    uint8_t  got_ {};
+    SignalId result_ {};
+    SignalId wait_[SS_SEQ_MAX_WAIT] {};
+};
+
+// Start and end of the steps. SS_EXIT ends the sequence early.
+#define SS_BEGIN(s)  switch ((s).line_) { case 0:
+#define SS_END(s)    } (void)(s)
+#define SS_EXIT(s)   do { (void)(s); return; } while (0)
+// Wait until any one of the signals fires, or `ms` pass (SS_FOREVER: no limit).
+// Afterwards seq.signal() says which one fired, seq.arg() its value, and
+// seq.timedOut() whether time ran out first.
+#define SS_AWAIT(s, ms, ...) \
+    do { (s).line_ = __LINE__; (s).awaitAny_((uint32_t)(ms), __VA_ARGS__); return; case __LINE__:; } while (0)
+// Wait until every one of the signals has fired (in any order), or `ms` pass.
+#define SS_AWAIT_ALL(s, ms, ...) \
+    do { (s).line_ = __LINE__; (s).awaitAll_((uint32_t)(ms), __VA_ARGS__); return; case __LINE__:; } while (0)
+// Wait `ms` milliseconds.
+#define SS_DELAY(s, ms) \
+    do { (s).line_ = __LINE__; (s).delay_((uint32_t)(ms)); return; case __LINE__:; } while (0)
+// Wait until `cond` is true, checked on every update(), or `ms` pass. `cond` is
+// evaluated several times, so it must not change anything.
+#define SS_WAIT_UNTIL(s, ms, cond) \
+    do { if (!(cond)) { (s).line_ = __LINE__; (s).poll_((uint32_t)(ms)); return; case __LINE__: \
+         if (!(cond) && !(s).pollExpired_()) return; } (s).pollEnd_(cond); } while (0)
+#endif
 
 typedef void (*SSDiagFn)(uint8_t code, SignalId id, uint8_t detail);
 typedef const char* (*SSNameFn)(SignalId id);          // optional, for printing only
@@ -172,6 +327,18 @@ public:
     void setLatestOnly(SignalRef id, bool on = true);
     bool isLatestOnly(SignalRef id) const;
 
+#if SS_ENABLE_URGENT
+    // Urgent signals, such as an emergency stop or a fault, have their own queue
+    // with SS_URGENT_QUEUE_SIZE places. update() empties it before it takes the
+    // next normal event, so an urgent event waits at most for the slot that is
+    // running, and a full normal queue cannot keep it out. It applies however the
+    // signal is emitted: emit(), emitFromISR(), timers, chains and inputs.
+    void    setUrgent(SignalRef id, bool on = true);
+    bool    isUrgent(SignalRef id) const;
+    uint8_t queuedUrgent() const { return uCount; }
+    uint8_t peakUrgent() const   { return uPeak; }   // most urgent events waiting at once
+#endif
+
     // -----------------------------------------------------------
     // Emitting
     // -----------------------------------------------------------
@@ -237,6 +404,26 @@ public:
     // second from now; after(500, SIG_OFF) emits SIG_OFF once, half a second from now.
     SchedHandle every(uint32_t ms, SignalRef id, Arg arg = Arg()) { return schedule(id, ms, arg, true, ms); }
     SchedHandle after(uint32_t ms, SignalRef id, Arg arg = Arg()) { return schedule(id, ms, arg, false, 0); }
+    // Emit `id` `times` times, every everyMs, the first time everyMs from now.
+    SchedHandle repeat(uint16_t times, uint32_t everyMs, SignalRef id, Arg arg = Arg());
+    // With a timer's handle: restart() waits the whole time again from now (the
+    // delay of a one-shot timer, the interval of a repeating one); setPeriod()
+    // sets a new delay or interval and restarts with it; remaining() tells how
+    // long until it fires next, or SS_NEVER if it is not running. A timer that
+    // has fired its last time is finished, and its handle no longer works.
+    bool        restart(SchedHandle h);
+    bool        setPeriod(SchedHandle h, uint32_t ms);
+    uint32_t    remaining(SchedHandle h) const;
+#endif
+
+#if SS_ENABLE_SEQUENCES
+    // Run a sequence (see SSSequence above) from its first step. It runs until its
+    // first wait right away; signals and update() carry it on from there. A
+    // sequence that is already running starts again from the top. Each sequence
+    // takes one of SS_MAX_SEQUENCES places the first time it starts. False if
+    // there is no place left, or if called from inside the sequence itself.
+    bool startSequence(SSSequence& seq);
+    void stopSequence(SSSequence& seq);
 #endif
 
 #if SS_ENABLE_LAST_FIRED
@@ -352,6 +539,39 @@ public:
     // that has no signal of its own, except line endings. Mapping a key again
     // replaces its signal. Keys are read in update(), all from the same stream.
     bool onKey(Stream& from, char key, SignalRef sig);
+
+    // Inputs on an I/O expander, shift register or multiplexer: give a function
+    // that reads them. Every input then reads through it, so number the
+    // expander's pins as you like (for example 100 and up) and pass the other
+    // numbers on to digitalRead(). With a reader set, the library does not call
+    // pinMode(): set your pins up yourself. Set readers before adding inputs.
+    void setPinReader(int (*read)(uint8_t pin))    { pinReader = read; }
+    void setAnalogReader(int (*read)(uint8_t pin)) { analogReader = read; }
+#endif
+
+#if SS_ENABLE_COMMANDS
+    // onCommand: a line typed into `from` (normally Serial) that starts with
+    // `name` emits `sig` at once (emitNow), carrying the rest of the line as text
+    // (Arg::Str): "move 10 -2.5" gives "10 -2.5". Connect a slot that takes text
+    // (connectString) and take the text apart with argInt(), argFloat() and
+    // argWord(). The text is only valid until the slots return. Names match
+    // without regard to case. help is shown by printCommands(). Use F("...") for
+    // name and help together to keep them in flash on AVR.
+    // Keys mapped with onKey() still act at once, even in the middle of a line,
+    // so map only characters no command contains, such as ! ? ~. Every other
+    // character goes into the line, which ends with Enter (CR or LF).
+    bool onCommand(Stream& from, const char* name, SignalRef sig, const char* help = nullptr);
+    bool onCommand(Stream& from, const __FlashStringHelper* name, SignalRef sig, const __FlashStringHelper* help = nullptr);
+    void onUnknownCommand(SignalRef sig);       // any other line; carries the whole line
+    void printCommands(Print& out = Serial);    // every command with its help
+    // The parts of a command's text, separated by spaces: index 0 is the first.
+    // argInt() reads whole numbers (0x.. for hex), argFloat() decimals; both
+    // return `fallback` if that part is missing or not a number. argWord()
+    // copies a part into out (with its terminating zero); false if missing.
+    static uint8_t argCount(const char* args);
+    static long    argInt(const char* args, uint8_t index, long fallback = 0);
+    static float   argFloat(const char* args, uint8_t index, float fallback = 0.0f);
+    static bool    argWord(const char* args, uint8_t index, char* out, uint8_t size);
 #endif
 
 #if SS_ENABLE_PERFORMANCE
@@ -392,7 +612,11 @@ public:
     void setNameResolver(SSNameFn fn)        { nameFn = fn; flashNameFn = nullptr; }
     void setNameResolver(SSFlashNameFn fn)   { flashNameFn = fn; nameFn = nullptr; }
 
+#if SS_ENABLE_URGENT
+    uint8_t  queuedEvents() const { return (uint8_t)(qCount + uCount); }   // normal and urgent
+#else
     uint8_t  queuedEvents() const { return qCount; }
+#endif
     uint16_t droppedEvents() const;                        // safe to call while ISRs emit
     void     printSystemState(Print& out = Serial);
     static uint32_t getFreeRAM();                          // 0 if the platform can't tell
@@ -401,7 +625,7 @@ public:
     // resetPeaks()). Compare them with SS_QUEUE_SIZE, SS_MAX_SLOTS and
     // SS_MAX_SCHEDULED to size those settings. Rules, dependencies and chains are
     // never freed, so their current counts (printSystemState) are their peaks.
-    uint8_t  peakQueued() const    { return qPeak; }
+    uint8_t  peakQueued() const    { return qPeak; }   // normal queue
     uint8_t  peakSlots() const     { return slotPeak; }
 #if SS_ENABLE_SCHEDULING
     uint8_t  peakScheduled() const { return schedPeak; }
@@ -450,7 +674,9 @@ private:
 #endif
 
 #if SS_ENABLE_SCHEDULING
-    struct Sched { uint32_t due; uint32_t interval; Arg arg; SignalId sig; uint8_t flags; uint16_t gen; };
+    // interval: the repeat interval, or for a one-shot timer its delay (restart() uses it).
+    // left: firings left for repeat(); 0 = no limit.
+    struct Sched { uint32_t due; uint32_t interval; Arg arg; SignalId sig; uint8_t flags; uint16_t gen; uint16_t left; };
     enum { SCHED_ACTIVE = 1, SCHED_REPEAT = 2 };
 #endif
 #if SS_ENABLE_DEBOUNCING
@@ -501,6 +727,11 @@ private:
     uint8_t  lastUid {};                     // last slot handle handed out
     uint8_t  muteBits[(SS_MAX_SIGNALS + 7) / 8] {};
     uint8_t  latestBits[(SS_MAX_SIGNALS + 7) / 8] {};
+#if SS_ENABLE_URGENT
+    uint8_t  urgentBits[(SS_MAX_SIGNALS + 7) / 8] {};
+    Event    urgentQ[SS_URGENT_QUEUE_SIZE] {};
+    uint8_t  uHead {}, uTail {}, uCount {}, uPeak {};
+#endif
 
     Event    queue[SS_QUEUE_SIZE] {};
     uint8_t  qHead {}, qTail {}, qCount {};
@@ -557,6 +788,26 @@ private:
     void   (*analogPoll)(SignalSlot&, uint32_t) = nullptr;
     void   (*encoderPoll)(SignalSlot&, uint32_t) = nullptr;
     void   (*keyPoll)(SignalSlot&, uint32_t) = nullptr;
+    int    (*pinReader)(uint8_t) = nullptr;      // setPinReader(); nullptr = digitalRead()
+    int    (*analogReader)(uint8_t) = nullptr;   // setAnalogReader(); nullptr = analogRead()
+#endif
+#if SS_ENABLE_SEQUENCES
+    SSSequence* seqs[SS_MAX_SEQUENCES] {};
+    uint8_t  seqCount {};
+    // Set by the first startSequence(), so sketches without sequences do not link their code.
+    void   (*seqResume)(SignalSlot&, SignalId, const Arg&) = nullptr;
+    void   (*seqService)(SignalSlot&, uint32_t) = nullptr;
+#endif
+#if SS_ENABLE_COMMANDS
+    struct Command { const char* name; const char* help; SignalId sig; uint8_t flash; };
+    Command  cmds[SS_MAX_COMMANDS] {};
+    uint8_t  cmdCount {};
+    char     cmdLine[SS_COMMAND_LINE] {};
+    uint8_t  cmdLen {};
+    bool     cmdOverflow {};
+    bool     cmdUnknownSet {};
+    SignalId cmdUnknown {};
+    void   (*cmdFeed)(SignalSlot&, char) = nullptr;   // set by onCommand()
 #endif
 #if SS_ENABLE_LAST_FIRED
     uint32_t lastAt[SS_MAX_SIGNALS] {};
@@ -636,6 +887,26 @@ private:
     static void pollAnalog(SignalSlot& s, uint32_t now)   { s.serviceAnalog(now); }
     static void pollEncoders(SignalSlot& s, uint32_t now) { s.serviceEncoders(now); }
     static void pollKeys(SignalSlot& s, uint32_t now)     { s.serviceKeys(now); }
+    int  readPin(uint8_t pin) const    { return pinReader ? pinReader(pin) : digitalRead(pin); }
+    int  readAnalog(uint8_t pin) const { return analogReader ? analogReader(pin) : (int)analogRead(pin); }
+    void setPinMode(uint8_t pin, uint8_t mode) { if (!pinReader) pinMode(pin, mode); }
+    uint8_t encoderPins(uint8_t a, uint8_t b) const;
+#endif
+#if SS_ENABLE_SEQUENCES
+    void runSequence(SSSequence& s);
+    void resumeSequences(SignalId id, const Arg& arg);
+    void serviceSequences(uint32_t now);
+    static void seqResumeHook(SignalSlot& s, SignalId id, const Arg& arg) { s.resumeSequences(id, arg); }
+    static void seqServiceHook(SignalSlot& s, uint32_t now) { s.serviceSequences(now); }
+#endif
+#if SS_ENABLE_COMMANDS
+    bool addCommand(Stream& from, const char* name, SignalRef sig, const char* help, bool flash);
+    void feedCommand(char c);
+    void runCommandLine();
+    static void cmdFeedHook(SignalSlot& s, char c) { s.feedCommand(c); }
+#endif
+#if SS_ENABLE_SCHEDULING
+    Sched* findSched(SchedHandle h);
 #endif
 #if SS_ENABLE_TRACE
     // why: 0 = fired, else the rule that stopped the event (TR_...)

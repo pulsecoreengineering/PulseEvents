@@ -1362,6 +1362,456 @@ static void test_last_fired() {
 #endif
 }
 
+// ---------- 1.2: urgent lane ----------
+#if SS_ENABLE_URGENT
+static void urgentSlot() { trace += "U,"; }
+static void normalSlot(Arg a) { trace += "n" + std::to_string(a.i) + ","; }
+static SignalSlot* urgentBus;
+static void normalEmitsUrgent(Arg a) {
+    trace += "n" + std::to_string(a.i) + ",";
+    if (a.i == 1) urgentBus->emit(SIG_B);
+}
+#endif
+
+static void test_urgent() {
+    printf("urgent lane: urgent events go first and have places of their own\n");
+#if SS_ENABLE_URGENT
+    resetGlobals(); diagCodes.clear();
+    SignalSlot ss; ss.setDiagnosticsCallback(onDiag);
+    ss.connect(SIG_A, normalSlot); ss.connect(SIG_B, urgentSlot);
+    CHECK(!ss.isUrgent(SIG_B));
+    ss.setUrgent(SIG_B);
+    CHECK(ss.isUrgent(SIG_B) && !ss.isUrgent(SIG_A) && !ss.isUrgent(SS_MAX_SIGNALS));
+    for (int i = 0; i < SS_QUEUE_SIZE; i++) CHECK(ss.emit(SIG_A, Arg::Int(i)));
+    CHECK(!ss.emit(SIG_A, Arg::Int(99)));            // the normal queue is full...
+    CHECK(ss.emit(SIG_B));                            // ...and the urgent one still has room
+    CHECK(ss.queuedUrgent() == 1 && ss.queuedEvents() == SS_QUEUE_SIZE + 1);
+    CHECK(ss.msUntilNext() == 0);
+    ss.update();
+    if (trace.compare(0, 5, "U,n0,") != 0) printf("    trace: %s\n", trace.substr(0, 40).c_str());
+    CHECK(trace.compare(0, 5, "U,n0,") == 0);         // ahead of every normal event
+    while (ss.queuedEvents()) ss.update();
+
+    // emitted while normal events wait: it goes before the next one
+    resetGlobals(); SignalSlot u2; urgentBus = &u2;
+    u2.connect(SIG_A, normalEmitsUrgent); u2.connect(SIG_B, urgentSlot); u2.setUrgent(SIG_B);
+    u2.emit(SIG_A, Arg::Int(1)); u2.emit(SIG_A, Arg::Int(2)); u2.emit(SIG_A, Arg::Int(3));
+    u2.update();
+    CHECK(trace == "n1,U,n2,n3,");
+    resetGlobals();                                   // from an interrupt
+    u2.emit(SIG_A, Arg::Int(5)); u2.emitFromISR(SIG_B);
+    u2.update();
+    CHECK(trace == "U,n5,");
+#if SS_ENABLE_SCHEDULING
+    resetGlobals();                                   // from a timer
+    u2.after(10, SIG_B); u2.emit(SIG_A, Arg::Int(6));
+    g_millis = 10; u2.update();
+    CHECK(trace == "U,n6,");
+#endif
+
+    // its own limit, latest-only inside it, peaks
+    resetGlobals(); diagCodes.clear();
+    SignalSlot u3; u3.setDiagnosticsCallback(onDiag); u3.connect(SIG_B, slotAArg); u3.setUrgent(SIG_B);
+    for (int i = 0; i < SS_URGENT_QUEUE_SIZE; i++) CHECK(u3.emit(SIG_B, Arg::Int(i)));
+    CHECK(!u3.emit(SIG_B) && sawDiag(SS_DIAG_QUEUE_FULL) && u3.droppedEvents() == 1);
+    CHECK(u3.peakUrgent() == SS_URGENT_QUEUE_SIZE && u3.peakQueued() == 0);
+    u3.update();
+    CHECK(cntA == SS_URGENT_QUEUE_SIZE);
+    u3.resetPeaks(); CHECK(u3.peakUrgent() == 0);
+    u3.setLatestOnly(SIG_B);
+    u3.emit(SIG_B, Arg::Int(1)); u3.emitFromISR(SIG_B, Arg::Int(2)); u3.emit(SIG_B, Arg::Int(3));
+    CHECK(u3.queuedUrgent() == 1);
+    u3.update(); CHECK(lastArg == 3);
+    u3.setUrgent(SIG_B, false); u3.emit(SIG_B);
+    CHECK(u3.queuedUrgent() == 0 && u3.queuedEvents() == 1);
+    u3.setUrgent(SS_MAX_SIGNALS); CHECK(sawDiag(SS_DIAG_BAD_SIGNAL));
+    Print out; u3.printSystemState(out);
+    CHECK(out.buf.find("urgent queue: 0/") != std::string::npos);
+#else
+    SKIPPED("urgent lane");
+#endif
+}
+
+// ---------- 1.2: timer control ----------
+static void test_timer_control() {
+    printf("timers: restart, new period, time left, repeat N times\n");
+#if SS_ENABLE_SCHEDULING
+    resetGlobals(); SignalSlot ss;
+    ss.connect(SIG_A, slotA); ss.connect(SIG_B, slotB); ss.connect(SIG_C, slotC);
+    SchedHandle h = ss.every(100, SIG_A);
+    CHECK(ss.remaining(h) == 100);
+    advance(ss, 60); CHECK(ss.remaining(h) == 40);
+    CHECK(ss.restart(h) && ss.remaining(h) == 100);
+    advance(ss, 99); CHECK(cntA == 0);
+    advance(ss, 1);  CHECK(cntA == 1);               // 100 ms after the restart
+    CHECK(ss.setPeriod(h, 30));
+    advance(ss, 30); CHECK(cntA == 2);
+    advance(ss, 60); CHECK(cntA == 4);               // every 30 ms now
+
+    SchedHandle o = ss.after(200, SIG_B);
+    advance(ss, 150); CHECK(ss.restart(o));          // a one-shot waits its delay again
+    advance(ss, 199); CHECK(cntB == 0);
+    advance(ss, 1);   CHECK(cntB == 1);
+    CHECK(!ss.restart(o) && ss.remaining(o) == SS_NEVER && !ss.setPeriod(o, 10));   // finished
+    CHECK(ss.cancel(h) && !ss.restart(h) && ss.remaining(h) == SS_NEVER);
+    CHECK(!ss.restart(SS_INVALID_HANDLE) && ss.remaining(SS_INVALID_HANDLE) == SS_NEVER);
+
+    SchedHandle r = ss.repeat(3, 50, SIG_C);
+    CHECK(r != SS_INVALID_HANDLE && ss.remaining(r) == 50);
+    advance(ss, 49);  CHECK(cntC == 0);
+    advance(ss, 1);   CHECK(cntC == 1);
+    advance(ss, 100); CHECK(cntC == 3);
+    advance(ss, 500); CHECK(cntC == 3 && ss.remaining(r) == SS_NEVER);   // done after the third
+    CHECK(ss.repeat(0, 50, SIG_C) == SS_INVALID_HANDLE && ss.repeat(2, 0, SIG_C) == SS_INVALID_HANDLE);
+
+    SchedHandle d = ss.after(1000, SIG_B);           // a one-shot gets a new delay
+    CHECK(ss.setPeriod(d, 20));
+    advance(ss, 20); CHECK(cntB == 2);
+    SchedHandle z = ss.every(100, SIG_C);            // a 0 ms interval: once more, then stop
+    CHECK(ss.setPeriod(z, 0));
+    ss.update(); CHECK(cntC == 4 && ss.remaining(z) == SS_NEVER);
+#else
+    SKIPPED("scheduling");
+#endif
+}
+
+// ---------- 1.2: sequences ----------
+#if SS_ENABLE_SEQUENCES
+static SignalSlot* seqBus;
+static std::string seqLog;
+static bool seqFlag;
+enum class Step : SignalId { Go = 1, Done = 2 };
+static void seqMain(SSSequence& s);
+static void seqPoll(SSSequence& s);
+static void seqExit(SSSequence& s);
+static void seqForever(SSSequence& s);
+static void seqSelf(SSSequence& s);
+static void seqEcho(SSSequence& s);
+static void seqEnum(SSSequence& s);
+static SSSequence mainSeq(seqMain), pollSeq(seqPoll), exitSeq(seqExit), selfSeq(seqSelf), echoSeq(seqEcho), enumSeq(seqEnum);
+static SSSequence foreverSeqs[] = { SSSequence(seqForever), SSSequence(seqForever), SSSequence(seqForever),
+                                    SSSequence(seqForever), SSSequence(seqForever), SSSequence(seqForever),
+                                    SSSequence(seqForever), SSSequence(seqForever), SSSequence(seqForever) };
+static_assert(SS_MAX_SEQUENCES < 9, "the test needs one more sequence than there are places");
+
+static void seqMain(SSSequence& s) {
+    SS_BEGIN(s);
+    seqLog += "start,";
+    SS_AWAIT(s, 1000, SIG_A);
+    seqLog += s.timedOut() ? "timeout," : "gotA,";
+    SS_DELAY(s, 100);
+    seqLog += "delayed,";
+    SS_AWAIT(s, SS_FOREVER, SIG_B, SIG_C);
+    seqLog += s.signal() == SIG_B ? "B" : "C";
+    seqLog += std::to_string(s.arg().i) + ",";
+    SS_AWAIT_ALL(s, 500, SIG_D, SIG_E);
+    seqLog += s.timedOut() ? "partial," : "all,";
+    SS_END(s);
+    seqLog += "end,";
+}
+static void seqPoll(SSSequence& s) {
+    SS_BEGIN(s);
+    SS_WAIT_UNTIL(s, 300, seqFlag);
+    seqLog += s.timedOut() ? "late," : "ready,";
+    SS_END(s);
+}
+static void seqExit(SSSequence& s) {
+    SS_BEGIN(s);
+    seqLog += "x1,";
+    if (seqFlag) SS_EXIT(s);
+    SS_AWAIT(s, SS_FOREVER, SIG_A);
+    seqLog += "x2,";
+    SS_END(s);
+}
+static void seqForever(SSSequence& s) {
+    SS_BEGIN(s);
+    SS_AWAIT(s, SS_FOREVER, SIG_E);
+    seqLog += "e,";
+    SS_END(s);
+}
+static void seqSelf(SSSequence& s) {
+    SS_BEGIN(s);
+    seqLog += seqBus->startSequence(s) ? "restarted," : "refused,";
+    SS_END(s);
+}
+static void seqEcho(SSSequence& s) {             // emits what it waits for, from inside itself
+    SS_BEGIN(s);
+    SS_AWAIT(s, SS_FOREVER, SIG_A);
+    seqBus->emitNow(SIG_A);
+    seqLog += "echo,";
+    SS_AWAIT(s, SS_FOREVER, SIG_A);
+    seqLog += "second,";
+    SS_END(s);
+}
+static void seqEnum(SSSequence& s) {
+    SS_BEGIN(s);
+    SS_AWAIT(s, 100, Step::Go, Step::Done);
+    seqLog += s.signal() == static_cast<SignalId>(Step::Done) ? "done," : (s.timedOut() ? "none," : "go,");
+    SS_END(s);
+}
+#endif
+
+static void test_sequences() {
+    printf("sequences: wait for signals, any or all of them, a timeout, a condition\n");
+#if SS_ENABLE_SEQUENCES
+    resetGlobals(); seqLog.clear(); seqFlag = false;
+    SignalSlot ss; seqBus = &ss;
+    CHECK(!mainSeq.isRunning());
+    CHECK(ss.startSequence(mainSeq));
+    CHECK(seqLog == "start," && mainSeq.isRunning());
+    CHECK(ss.msUntilNext() == 1000);                 // its time limit is the next deadline
+    advance(ss, 100);
+    ss.emit(SIG_B); ss.update();                     // not what it waits for
+    CHECK(seqLog == "start,");
+    ss.emit(SIG_A, Arg::Int(4)); ss.update();
+    CHECK(seqLog == "start,gotA,");
+    advance(ss, 99); CHECK(seqLog == "start,gotA,");
+    advance(ss, 1);  CHECK(seqLog == "start,gotA,delayed,");
+    CHECK(ss.msUntilNext() == SS_NO_DEADLINE);       // no time limit now
+    ss.emit(SIG_C, Arg::Int(7)); ss.update();
+    CHECK(seqLog == "start,gotA,delayed,C7,");
+    ss.emit(SIG_E); ss.update();
+    CHECK(seqLog == "start,gotA,delayed,C7,");       // E alone is not all of them
+    ss.emit(SIG_E); ss.emit(SIG_D); ss.update();
+    CHECK(seqLog == "start,gotA,delayed,C7,all,end," && !mainSeq.isRunning());
+
+    seqLog.clear();                                  // the same with time running out
+    CHECK(ss.startSequence(mainSeq));
+    advance(ss, 999); CHECK(seqLog == "start,");
+    advance(ss, 1);   CHECK(seqLog == "start,timeout," && mainSeq.timedOut());
+    advance(ss, 100);
+    ss.emit(SIG_B, Arg::Int(1)); ss.update();
+    CHECK(seqLog == "start,timeout,delayed,B1,");
+    ss.emit(SIG_D); ss.update();
+    advance(ss, 500);
+    CHECK(seqLog == "start,timeout,delayed,B1,partial,end,");
+
+    seqLog.clear();                                  // starting again goes back to the top
+    ss.startSequence(mainSeq); ss.startSequence(mainSeq);
+    CHECK(seqLog == "start,start,");
+    ss.stopSequence(mainSeq); CHECK(!mainSeq.isRunning());
+    ss.emit(SIG_A); ss.update();
+    CHECK(seqLog == "start,start,");                 // stopped: not carried on
+
+    seqLog.clear(); seqFlag = true;                  // a condition that is already true
+    ss.startSequence(pollSeq);
+    CHECK(seqLog == "ready," && !pollSeq.isRunning());
+    seqLog.clear(); seqFlag = false;
+    ss.startSequence(pollSeq);
+    CHECK(pollSeq.isRunning() && ss.msUntilNext() <= SS_INPUT_POLL_MS);
+    advance(ss, 50); CHECK(seqLog.empty());
+    seqFlag = true; ss.update(); CHECK(seqLog == "ready,");
+    seqLog.clear(); seqFlag = false;
+    ss.startSequence(pollSeq);
+    advance(ss, 300); CHECK(seqLog == "late,");
+
+    ss.reset();                                      // frees the places: there may be only 2
+    seqLog.clear(); seqFlag = true;                  // SS_EXIT
+    ss.startSequence(exitSeq);
+    CHECK(seqLog == "x1," && !exitSeq.isRunning());
+    seqFlag = false;
+    ss.startSequence(exitSeq); ss.emit(SIG_A); ss.update();
+    CHECK(seqLog == "x1,x1,x2,");
+
+    seqLog.clear();
+    ss.startSequence(selfSeq);
+    CHECK(seqLog == "refused,");                     // not from inside itself
+
+    ss.reset();
+    seqLog.clear();                                  // emitting what it waits for, from inside
+    ss.startSequence(echoSeq); ss.emit(SIG_A); ss.update();
+    CHECK(seqLog == "echo," && echoSeq.isRunning());
+    ss.emit(SIG_A); ss.update();
+    CHECK(seqLog == "echo,second,");
+
+    seqLog.clear();                                  // enum class signals
+    ss.startSequence(enumSeq); ss.emitNow(Step::Done);
+    CHECK(seqLog == "done,");
+    ss.startSequence(enumSeq); advance(ss, 100);
+    CHECK(seqLog == "done,none,");
+
+    resetGlobals(); diagCodes.clear();               // places, and reset()
+    SignalSlot p; p.setDiagnosticsCallback(onDiag); seqBus = &p;
+    for (int i = 0; i < SS_MAX_SEQUENCES; i++) CHECK(p.startSequence(foreverSeqs[i]));
+    CHECK(!p.startSequence(foreverSeqs[SS_MAX_SEQUENCES]) && sawDiag(SS_DIAG_POOL_FULL));
+    CHECK(p.startSequence(foreverSeqs[0]));          // starting one again needs no new place
+    seqLog.clear(); p.emit(SIG_E); p.update();
+    CHECK(seqLog.size() == 2u * SS_MAX_SEQUENCES);   // every one of them went on
+    p.startSequence(foreverSeqs[1]); p.reset();
+    CHECK(!foreverSeqs[1].isRunning());
+    SSSequence none(nullptr);
+    CHECK(!p.startSequence(none));
+#else
+    SKIPPED("sequences");
+#endif
+}
+
+// ---------- 1.2: channels and mailboxes ----------
+struct Pos { float x, y, z; uint8_t tool; };
+static SSChannel<Pos, 4> rxChannel;
+static int rxSum;
+static void drainRx() { Pos p; while (rxChannel.pop(p)) rxSum += p.tool; }
+
+static void test_channels() {
+    printf("channels and mailboxes: bigger data passed by copy\n");
+    SSChannel<Pos, 3> ch;
+    CHECK(ch.isEmpty() && ch.capacity() == 3 && ch.count() == 0);
+    for (int i = 0; i < 3; i++) { Pos p = { (float)i, 0, 0, (uint8_t)i }; CHECK(ch.push(p)); }
+    Pos extra = { 9, 9, 9, 9 };
+    CHECK(!ch.push(extra) && ch.dropped() == 1);     // full: refused and counted
+    CHECK(ch.count() == 3 && ch.peak() == 3);
+    Pos got;
+    CHECK(ch.pop(got) && got.tool == 0);             // oldest first
+    CHECK(ch.push(extra));                           // wraps around
+    CHECK(ch.pop(got) && got.tool == 1);
+    CHECK(ch.pop(got) && got.tool == 2);
+    CHECK(ch.pop(got) && got.tool == 9 && got.x == 9.0f);
+    CHECK(!ch.pop(got) && ch.isEmpty());
+    ch.push(extra); ch.clear();
+    CHECK(ch.isEmpty() && ch.peak() == 3);
+
+    resetGlobals(); rxSum = 0;                       // with a signal: push and emit, the slot drains
+    SignalSlot ss; ss.connect(SIG_A, drainRx);
+    Pos p1 = { 0, 0, 0, 3 }, p2 = { 0, 0, 0, 4 };
+    rxChannel.push(p1); ss.emitFromISR(SIG_A);
+    rxChannel.push(p2); ss.emitFromISR(SIG_A);
+    ss.update();
+    CHECK(rxSum == 7 && rxChannel.isEmpty());
+
+    SSMailbox<Pos> box; Pos v = {};
+    CHECK(!box.hasValue() && !box.read(v) && box.version() == 0);
+    Pos a = { 1.5f, 2, 3, 4 };
+    box.write(a);
+    CHECK(box.hasValue() && box.read(v) && v.x == 1.5f && v.tool == 4);
+    CHECK(!box.read(v));                             // nothing new since
+    Pos b = a; b.tool = 5;
+    box.write(a); box.write(b);
+    CHECK(box.read(v) && v.tool == 5 && box.version() == 3);   // only the latest counts
+    uint16_t mine = 0;                               // a second reader keeps its own place
+    CHECK(box.read(v, mine) && !box.read(v, mine));
+    for (long i = 0; i < 70000; i++) box.write(b);
+    CHECK(box.version() != 0);                       // 0 is skipped when the count wraps
+}
+
+// ---------- 1.2: line commands ----------
+#if SS_ENABLE_COMMANDS
+static std::string cmdText;
+static int cmdHits;
+static void onMoveCmd(const char* a) { cmdText = a; cmdHits++; }
+static void onStopCmd(const char* a) { cmdText = std::string("stop:") + a; cmdHits++; }
+static void onUnknownCmd(const char* a) { cmdText = std::string("unknown:") + a; }
+static std::string cmdNames[17];
+static SignalSlot* cmdBus;
+static void resetCmd(const char*) { cmdBus->reset(); }
+#endif
+
+static void test_commands() {
+    printf("line commands with arguments\n");
+#if SS_ENABLE_COMMANDS
+    resetGlobals(); diagCodes.clear(); Serial.in.clear(); cmdText.clear(); cmdHits = 0;
+    SignalSlot ss; ss.setDiagnosticsCallback(onDiag);
+    ss.connectString(SIG_A, onMoveCmd); ss.connectString(SIG_B, onStopCmd); ss.connectString(SIG_C, onUnknownCmd);
+    CHECK(ss.onCommand(Serial, "move", SIG_A, "move to x y"));
+    CHECK(ss.onCommand(Serial, F("stop"), SIG_B, F("stop now")));
+    CHECK(ss.msUntilNext() == SS_INPUT_POLL_MS);     // the stream needs reading
+    Serial.in = "MOVE 10 -2.5\n"; ss.update();
+    CHECK(cmdHits == 1 && cmdText == "10 -2.5");     // names match in any case
+    const char* t = cmdText.c_str();
+    CHECK(SignalSlot::argCount(t) == 2);
+    CHECK(SignalSlot::argInt(t, 0) == 10 && SignalSlot::argFloat(t, 1) == -2.5f);
+    CHECK(SignalSlot::argInt(t, 1, -1) == -1);       // not a whole number
+    CHECK(SignalSlot::argInt(t, 5, 42) == 42);       // no such part
+    CHECK(SignalSlot::argInt("0x1F zz", 0) == 31 && SignalSlot::argInt("0x", 0, 7) == 7);
+    CHECK(SignalSlot::argFloat("zz", 0, 1.5f) == 1.5f && SignalSlot::argFloat("", 0, 2.0f) == 2.0f);
+    char w[4];
+    CHECK(SignalSlot::argWord("alpha beta", 1, w, sizeof(w)) && std::string(w) == "bet");   // cut to fit
+    CHECK(!SignalSlot::argWord("alpha", 1, w, sizeof(w)) && !SignalSlot::argWord(nullptr, 0, w, 4));
+    CHECK(SignalSlot::argCount(nullptr) == 0 && SignalSlot::argCount("   ") == 0);
+
+    Serial.in = "  stop  \r\n"; ss.update();         // spaces, CR LF, no arguments
+    CHECK(cmdHits == 2 && cmdText == "stop:");
+    Serial.in = "foo bar\n"; ss.update();            // unknown, and nobody listens for that
+    CHECK(cmdHits == 2 && cmdText == "stop:");
+    ss.onUnknownCommand(SIG_C);
+    Serial.in = "foo bar\n\n\n"; ss.update();
+    CHECK(cmdText == "unknown:foo bar");
+    Serial.in = "mox\bve 3\n"; ss.update();          // backspace
+    CHECK(cmdHits == 3 && cmdText == "3");
+
+    ss.connect(SIG_D, slotAArg);                     // keys stay realtime, even mid-line
+    CHECK(ss.onKey(Serial, '!', SIG_D));
+    Serial.in = "mo!ve 1\n"; ss.update();
+    CHECK(cntA == 1 && lastArg == '!' && cmdHits == 4 && cmdText == "1");
+    ss.connect(SIG_E, slotB);                        // with commands, the catch-all key is not used
+    CHECK(ss.onKey(Serial, 0, SIG_E));
+    Serial.in = "xyz\n"; ss.update();
+    CHECK(cntB == 0 && cmdText == "unknown:xyz");
+
+    Serial.in = std::string(SS_COMMAND_LINE + 5, 'x') + "\nmove 2\n";   // too long: dropped whole
+    for (int i = 0; i < 5; i++) ss.update();
+    CHECK(sawDiag(SS_DIAG_LINE_TOO_LONG) && cmdHits == 5 && cmdText == "2");
+    Serial.in = "move 4\nmove 5\nstop\n"; ss.update();   // several lines at once
+    CHECK(cmdHits == 8 && cmdText == "stop:");
+
+    Print out; ss.printCommands(out);
+    CHECK(out.buf.find("move") == 0 && out.buf.find("move to x y") != std::string::npos);
+    CHECK(out.buf.find("stop now") != std::string::npos);
+
+    resetGlobals(); diagCodes.clear();               // limits
+    SignalSlot f; f.setDiagnosticsCallback(onDiag);
+    CHECK(!f.onCommand(Serial, "", SIG_A) && !f.onCommand(Serial, (const char*)nullptr, SIG_A));
+    CHECK(!f.onCommand(Serial, "x", SS_MAX_SIGNALS));
+    f.onUnknownCommand(SS_MAX_SIGNALS);
+    CHECK(sawDiag(SS_DIAG_BAD_SIGNAL));
+    for (int i = 0; i < SS_MAX_COMMANDS; i++) { cmdNames[i] = "c" + std::to_string(i); CHECK(f.onCommand(Serial, cmdNames[i].c_str(), SIG_A)); }
+    CHECK(!f.onCommand(Serial, "one-more", SIG_A) && sawDiag(SS_DIAG_POOL_FULL));
+    Print list; f.printCommands(list);
+    CHECK(list.buf.find("c0\n") == 0);               // no help: just the name
+
+    SignalSlot r; cmdBus = &r;                       // a command that resets the bus mid-read
+    r.connectString(SIG_A, resetCmd); r.onCommand(Serial, "reset", SIG_A);
+    Serial.in = "reset\nreset\n"; r.update();
+    CHECK(Serial.in == "reset\n");                  // reading stopped with the bus; no crash
+    Serial.in.clear();
+#else
+    SKIPPED("commands");
+#endif
+}
+
+// ---------- 1.2: inputs through a read function ----------
+#if SS_ENABLE_INPUTS
+static uint8_t expanderPins[8];
+static uint16_t expanderAnalog[4];
+static int readExpander(uint8_t pin) { return pin >= 100 ? expanderPins[(pin - 100) & 7] : digitalRead(pin); }
+static int readExpanderAnalog(uint8_t pin) { return pin >= 200 ? expanderAnalog[(pin - 200) & 3] : analogRead(pin); }
+#endif
+
+static void test_input_readers() {
+    printf("inputs read through your own function (I/O expanders)\n");
+#if SS_ENABLE_INPUTS
+    resetGlobals(); resetInputs(); resetAnalog(); turns = turnSum = 0;
+    memset(expanderPins, HIGH, sizeof(expanderPins)); memset(g_pinMode, 0, sizeof(g_pinMode));
+    SignalSlot ss;
+    ss.setPinReader(readExpander); ss.setAnalogReader(readExpanderAnalog);
+    ss.connect(SIG_A, onClick); ss.connect(SIG_B, onHigh); ss.connect(SIG_C, onTurn);
+    CHECK(ss.addButton(101, SIG_A));
+    CHECK(g_pinMode[101 & 63] == 0);                 // pinMode() is left to the sketch
+    expanderPins[1] = LOW; advance(ss, 100); expanderPins[1] = HIGH; advance(ss, 40);
+    CHECK(clicks == 1 && lastPinArg == 101);
+    expanderAnalog[0] = 900;
+    CHECK(ss.watchAnalog(200, SIG_B, 800, SS_NONE, 700));
+    advance(ss, 20);
+    CHECK(highs == 1 && lastReading == 900);
+    CHECK(ss.addEncoder(102, 103, SIG_C));
+    static const uint8_t forward[4][2] = { { 0, 1 }, { 0, 0 }, { 1, 0 }, { 1, 1 } };
+    for (const auto& st : forward) { expanderPins[2] = st[0]; expanderPins[3] = st[1]; ss.update(); }
+    CHECK(turns == 1 && turnSum == 1);
+    CHECK(ss.setPressedLevel(101, HIGH) && g_pinMode[101 & 63] == 0);
+#else
+    SKIPPED("inputs");
+#endif
+}
+
 #if SS_ENABLE_WIDE_ARG
 static Arg lastWide;
 static void wideSlot(Arg a) { lastWide = a; cntA++; }
@@ -1552,6 +2002,12 @@ int main() {
     test_every_after();
     test_trace();
     test_last_fired();
+    test_urgent();
+    test_timer_control();
+    test_sequences();
+    test_channels();
+    test_commands();
+    test_input_readers();
     test_watchdogs();
     test_wide_arg();
     test_names();

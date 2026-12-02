@@ -65,6 +65,12 @@
 // #define SS_ENABLE_TRACE         1  // traceTo()                  1     1      1
 // #define SS_ENABLE_LAST_FIRED    1  // msSince, lastValue,        1 (0) 1      1
 //                                    //   setChangesOnly
+// #define SS_ENABLE_URGENT        1  // setUrgent(): urgent        0     1      1
+//                                    //   signals go first
+// #define SS_ENABLE_SEQUENCES     1  // sequences: SS_AWAIT and    0     1      1
+//                                    //   the other waits
+// #define SS_ENABLE_COMMANDS      1  // onCommand(): commands      0     1      1
+//                                    //   with numbers (needs inputs)
 // #define SS_ENABLE_WIDE_ARG      1  // 8-byte value: Arg::Long,   0     0      0
 //                                    //   Arg::Double, Arg::Pair
 
@@ -86,6 +92,11 @@
 // #define SS_MAX_INPUTS          3  // buttons, pins, analog      3 (2)   4      8
 //                                   //   pins and encoders
 // #define SS_MAX_KEYS            4  // keys for onKey()           4 (2)   8      16
+// #define SS_URGENT_QUEUE_SIZE   2  // urgent events waiting      2 (2)   4      4
+// #define SS_MAX_SEQUENCES       2  // sequences started          2 (2)   4      8
+// #define SS_MAX_COMMANDS        4  // commands for onCommand()   4 (4)   8      16
+// #define SS_COMMAND_LINE       32  // longest command line,     32 (16)  64     96
+//                                   //   in characters
 
 // ---------------------------------------------------------------
 // Timing and limits (the same on every board)
@@ -95,6 +106,7 @@
 // #define SS_MAX_CHAIN_DEPTH        32  // A emits B emits A...: steps before it is stopped
 // #define SS_MAX_NESTING             8  // emitNow() inside emitNow(): levels allowed
 // #define SS_MAX_EVENTS_PER_UPDATE  16  // events handled by one update()
+// #define SS_SEQ_MAX_WAIT            4  // signals one SS_AWAIT can name (1 to 8)
 
 // ---------------------------------------------------------------
 // Clock: replace millis() and micros(), for example with an RTOS tick

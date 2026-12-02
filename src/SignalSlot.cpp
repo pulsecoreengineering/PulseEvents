@@ -20,22 +20,22 @@
   #include <avr/io.h>
   #include <avr/interrupt.h>
   #define SS_CRIT_VAR   uint8_t ssSreg_
-  #define SS_ENTER()    do { ssSreg_ = SREG; cli(); } while (0)
+  #define SS_LOCK()    do { ssSreg_ = SREG; cli(); } while (0)
   // The barrier keeps the compiler from moving queue writes past the SREG
   // restore (a volatile store alone does not order normal memory accesses).
-  #define SS_EXIT()     do { __asm__ volatile("" ::: "memory"); SREG = ssSreg_; } while (0)
+  #define SS_UNLOCK()     do { __asm__ volatile("" ::: "memory"); SREG = ssSreg_; } while (0)
 #elif defined(ESP32)
   static portMUX_TYPE ssMux_ = portMUX_INITIALIZER_UNLOCKED;
   #define SS_CRIT_VAR   uint8_t ssDummy_ = 0; (void)ssDummy_
-  #define SS_ENTER()    portENTER_CRITICAL_SAFE(&ssMux_)
-  #define SS_EXIT()     portEXIT_CRITICAL_SAFE(&ssMux_)
+  #define SS_LOCK()    portENTER_CRITICAL_SAFE(&ssMux_)
+  #define SS_UNLOCK()     portEXIT_CRITICAL_SAFE(&ssMux_)
 #elif defined(ESP8266)
   // One core. Raise the interrupt level, then put the previous level back, so a
   // call from inside an ISR leaves interrupts as it found them (noInterrupts()
   // and interrupts() would switch them on in the middle of the ISR).
   #define SS_CRIT_VAR   uint32_t ssPs_
-  #define SS_ENTER()    do { ssPs_ = xt_rsil(15); } while (0)
-  #define SS_EXIT()     xt_wsr_ps(ssPs_)
+  #define SS_LOCK()    do { ssPs_ = xt_rsil(15); } while (0)
+  #define SS_UNLOCK()     xt_wsr_ps(ssPs_)
 #elif defined(SS_RP2040_SPINLOCK)
   // RP2040 / RP2350: either core may emit. Taking the hardware spinlock keeps the
   // other core out and masks interrupts on this one; the saved state goes back on
@@ -45,22 +45,22 @@
   #include <hardware/sync.h>
   #define SS_SPINLOCK   spin_lock_instance(PICO_SPINLOCK_ID_STRIPED_FIRST)
   #define SS_CRIT_VAR   uint32_t ssIrq_
-  #define SS_ENTER()    do { ssIrq_ = spin_lock_blocking(SS_SPINLOCK); } while (0)
-  #define SS_EXIT()     spin_unlock(SS_SPINLOCK, ssIrq_)
+  #define SS_LOCK()    do { ssIrq_ = spin_lock_blocking(SS_SPINLOCK); } while (0)
+  #define SS_UNLOCK()     spin_unlock(SS_SPINLOCK, ssIrq_)
 #elif defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_7M__) || defined(__ARM_ARCH_7EM__) || \
       defined(__ARM_ARCH_8M_MAIN__) || defined(__ARM_ARCH_8M_BASE__)
   // Other Cortex-M (SAMD, STM32, nRF...): save/restore PRIMASK, so this is also
   // correct when called from inside an ISR (plain interrupts() would re-enable them)
   #define SS_CRIT_VAR   uint32_t ssPrimask_
-  #define SS_ENTER()    do { __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(ssPrimask_) :: "memory"); } while (0)
-  #define SS_EXIT()     do { __asm__ volatile("msr primask, %0" :: "r"(ssPrimask_) : "memory"); } while (0)
+  #define SS_LOCK()    do { __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(ssPrimask_) :: "memory"); } while (0)
+  #define SS_UNLOCK()     do { __asm__ volatile("msr primask, %0" :: "r"(ssPrimask_) : "memory"); } while (0)
 #else
   // Generic fallback. NOTE: interrupts() re-enables unconditionally, so on a
   // platform not listed above, emitFromISR() called inside an interrupt switches
   // interrupts back on before that interrupt has finished.
   #define SS_CRIT_VAR   uint8_t ssDummy_ = 0; (void)ssDummy_
-  #define SS_ENTER()    noInterrupts()
-  #define SS_EXIT()     interrupts()
+  #define SS_LOCK()    noInterrupts()
+  #define SS_UNLOCK()     interrupts()
 #endif
 
 // Saturating blocked-event counter
@@ -101,17 +101,19 @@ static inline void ssSetBit(uint8_t* bits, SignalId id, bool on) {
 // only for the settings this file was compiled with, so a sketch built with
 // other settings fails to link.
 template <int A, int B, int C, int D, int E, int F, int G, int H, int I, int J, int K, int L, int M,
-          int N, int O, int P, int Q, int R, int S, int T, int U, int V, int W, int X, int Y, int Z, int Z1>
+          int N, int O, int P, int Q, int R, int S, int T, int U, int V, int W, int X, int Y, int Z, int Z1,
+          int Z2, int Z3, int Z4, int Z5, int Z6, int Z7, int Z8, int Z9>
 void SignalSlot_settings_differ_from_library<A, B, C, D, E, F, G, H, I, J, K, L, M,
-                                             N, O, P, Q, R, S, T, U, V, W, X, Y, Z, Z1>::check() {}
+                                             N, O, P, Q, R, S, T, U, V, W, X, Y, Z, Z1,
+                                             Z2, Z3, Z4, Z5, Z6, Z7, Z8, Z9>::check() {}
 template struct SignalSlot_settings_differ_from_library<
     SS_ENABLE_PRIORITIES, SS_ENABLE_CONSTRAINTS, SS_ENABLE_DEBOUNCING, SS_ENABLE_DEPENDENCIES,
     SS_ENABLE_SCHEDULING, SS_ENABLE_CHAINS, SS_ENABLE_RECORDING, SS_ENABLE_PERFORMANCE,
     SS_ENABLE_SLOW_WATCH, SS_ENABLE_HOOKS, SS_ENABLE_WATCHDOGS, SS_ENABLE_INPUTS, SS_ENABLE_WIDE_ARG,
-    SS_ENABLE_TRACE, SS_ENABLE_LAST_FIRED,
+    SS_ENABLE_TRACE, SS_ENABLE_LAST_FIRED, SS_ENABLE_URGENT, SS_ENABLE_SEQUENCES, SS_ENABLE_COMMANDS,
     SS_MAX_SIGNALS, SS_MAX_SLOTS, SS_QUEUE_SIZE, SS_MAX_SCHEDULED, SS_MAX_DEBOUNCE,
     SS_MAX_DEPENDENCIES, SS_MAX_CHAINS, SS_MAX_CHAIN_LEN, SS_MAX_RECORDING, SS_MAX_WATCHDOGS, SS_MAX_INPUTS,
-    SS_MAX_KEYS>;
+    SS_MAX_KEYS, SS_URGENT_QUEUE_SIZE, SS_MAX_SEQUENCES, SS_SEQ_MAX_WAIT, SS_MAX_COMMANDS, SS_COMMAND_LINE>;
 
 bool SignalSlot::begin() { return true; }   // no hardware to initialise; kept for API familiarity
 
@@ -126,6 +128,9 @@ void SignalSlot::reset() {
 // limit, the button timings) are filled in when first needed. That keeps a
 // global object in .bss, with no copy of it in flash and no constructor to run.
 void SignalSlot::init() {
+#if SS_ENABLE_SEQUENCES
+    for (uint8_t i = 0; i < seqCount; i++) { seqs[i]->state_ = SSSequence::IDLE; seqs[i]->line_ = 0; }
+#endif
     memset((void*)this, 0, sizeof(*this));
 }
 
@@ -304,48 +309,82 @@ void SignalSlot::setLatestOnly(SignalRef id, bool on) {
 }
 bool SignalSlot::isLatestOnly(SignalRef id) const { return id < SS_MAX_SIGNALS && ssBit(latestBits, id); }
 
+#if SS_ENABLE_URGENT
+// The flag is read by enqueue() inside its critical section, so set it there too.
+void SignalSlot::setUrgent(SignalRef id, bool on) {
+    if (id >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return; }
+    SS_CRIT_VAR;
+    SS_LOCK();
+    ssSetBit(urgentBits, id, on);
+    SS_UNLOCK();
+}
+bool SignalSlot::isUrgent(SignalRef id) const { return id < SS_MAX_SIGNALS && ssBit(urgentBits, id); }
+#endif
+
 // ---------------------------------------------------------------
 // Event queue (ring buffer, protected by a short critical section)
 // ---------------------------------------------------------------
+// An urgent signal goes into its own ring; everything else into the normal one.
+// The same code serves both, through pointers to the ring chosen.
 bool SS_ISR_ATTR SignalSlot::enqueue(SignalId id, const Arg& arg, uint8_t depth) {   // reached from ISRs
     SS_CRIT_VAR;
     bool ok = false;
-    SS_ENTER();
+    Event* q = queue;
+    uint8_t size = SS_QUEUE_SIZE;
+    uint8_t* head = &qHead;
+    uint8_t* tail = &qTail;
+    uint8_t* count = &qCount;
+    uint8_t* peak = &qPeak;
+    SS_LOCK();
+#if SS_ENABLE_URGENT
+    if (id < SS_MAX_SIGNALS && (urgentBits[id >> 3] & (1u << (id & 7)))) {
+        q = urgentQ; size = SS_URGENT_QUEUE_SIZE; head = &uHead; tail = &uTail; count = &uCount; peak = &uPeak;
+    }
+#endif
     if (id < SS_MAX_SIGNALS && (latestBits[id >> 3] & (1u << (id & 7)))) {   // keep only the latest
-        uint8_t idx = qHead;
-        for (uint8_t n = 0; n < qCount; n++) {
-            if (queue[idx].id == id) { queue[idx].arg = arg; ok = true; break; }
-            if (++idx >= SS_QUEUE_SIZE) idx = 0;
+        uint8_t idx = *head;
+        for (uint8_t n = 0; n < *count; n++) {
+            if (q[idx].id == id) { q[idx].arg = arg; ok = true; break; }
+            if (++idx >= size) idx = 0;
         }
     }
     if (ok) {
         // replaced the waiting event's payload: nothing else to do
-    } else if (qCount < SS_QUEUE_SIZE) {
-        queue[qTail].arg = arg;
-        queue[qTail].id = id;
-        queue[qTail].depth = depth;
-        if (++qTail >= SS_QUEUE_SIZE) qTail = 0;
-        qCount++;
-        if (qCount > qPeak) qPeak = qCount;
+    } else if (*count < size) {
+        q[*tail].arg = arg;
+        q[*tail].id = id;
+        q[*tail].depth = depth;
+        if (++*tail >= size) *tail = 0;
+        ++*count;
+        if (*count > *peak) *peak = *count;
         ok = true;
     } else {
         if (dropped < 0xFFFF) dropped++;
     }
-    SS_EXIT();
+    SS_UNLOCK();
     return ok;
 }
 
+// Urgent events first, so one waits at most for the event being handled.
 bool SignalSlot::dequeue(Event& out) {
     SS_CRIT_VAR;
     bool ok = false;
-    SS_ENTER();
+    SS_LOCK();
+#if SS_ENABLE_URGENT
+    if (uCount > 0) {
+        out = urgentQ[uHead];
+        if (++uHead >= SS_URGENT_QUEUE_SIZE) uHead = 0;
+        uCount--;
+        ok = true;
+    } else
+#endif
     if (qCount > 0) {
         out = queue[qHead];
         if (++qHead >= SS_QUEUE_SIZE) qHead = 0;
         qCount--;
         ok = true;
     }
-    SS_EXIT();
+    SS_UNLOCK();
     return ok;
 }
 
@@ -353,17 +392,20 @@ bool SignalSlot::dequeue(Event& out) {
 // two instructions and can catch an ISR between them.
 uint16_t SignalSlot::droppedEvents() const {
     SS_CRIT_VAR;
-    SS_ENTER();
+    SS_LOCK();
     uint16_t d = dropped;
-    SS_EXIT();
+    SS_UNLOCK();
     return d;
 }
 
 void SignalSlot::resetPeaks() {
     SS_CRIT_VAR;
-    SS_ENTER();
+    SS_LOCK();
     qPeak = qCount;                               // emitFromISR also updates it
-    SS_EXIT();
+#if SS_ENABLE_URGENT
+    uPeak = uCount;
+#endif
+    SS_UNLOCK();
     slotPeak = slotCount;
 #if SS_ENABLE_SCHEDULING
     schedPeak = activeScheduled();
@@ -415,6 +457,9 @@ void SignalSlot::runUpdate() {
     if (encoderPoll) encoderPoll(*this, now);
     if (keyPoll)     keyPoll(*this, now);
 #endif
+#if SS_ENABLE_SEQUENCES
+    if (seqService)  seqService(*this, now);     // timeouts and SS_WAIT_UNTIL checks
+#endif
     uint8_t budget = SS_MAX_EVENTS_PER_UPDATE;
     Event e;
     while (budget && dequeue(e)) {
@@ -430,7 +475,7 @@ static inline uint32_t ssTimeLeft(uint32_t due, uint32_t now) {
 }
 
 uint32_t SignalSlot::msUntilNext() const {
-    if (qCount) return 0;                         // queued events: work to do now
+    if (queuedEvents()) return 0;                 // queued events: work to do now
     uint32_t now = SS_MILLIS();
     uint32_t next = SS_NO_DEADLINE;
     (void)now;                                    // unused when every timed feature is off
@@ -458,7 +503,17 @@ uint32_t SignalSlot::msUntilNext() const {
     }
 #endif
 #if SS_ENABLE_INPUTS
-    if ((inputCount || keyCount) && next > SS_INPUT_POLL_MS) next = SS_INPUT_POLL_MS;   // pins and keys need reading
+    if ((inputCount || keyPoll) && next > SS_INPUT_POLL_MS) next = SS_INPUT_POLL_MS;   // pins, keys and commands need reading
+#endif
+#if SS_ENABLE_SEQUENCES
+    for (uint8_t i = 0; i < seqCount; i++) {
+        const SSSequence& q = *seqs[i];
+        if (q.state_ == SSSequence::POLL && next > SS_INPUT_POLL_MS) next = SS_INPUT_POLL_MS;   // a condition to check
+        if (q.state_ == SSSequence::WAIT && (q.flags_ & SSSequence::F_DEADLINE)) {
+            uint32_t w = ssTimeLeft(q.deadline_, now);
+            if (w < next) next = w;
+        }
+    }
 #endif
     return next;
 }
@@ -594,6 +649,9 @@ void SignalSlot::fire(SignalId id, Arg arg, uint8_t depth, uint32_t now) {
 #endif
 #if SS_ENABLE_HOOKS
     if (afterHook) afterHook(id, arg);
+#endif
+#if SS_ENABLE_SEQUENCES
+    if (seqResume) seqResume(*this, id, arg);    // sequences waiting for this signal go on
 #endif
 }
 
@@ -770,8 +828,9 @@ SchedHandle SignalSlot::schedule(SignalRef id, uint32_t delayMs, Arg arg, bool r
             Sched& s = sched[i];
             s.due = (uint32_t)SS_MILLIS() + delayMs;
             s.arg = arg;
-            s.interval = intervalMs;
+            s.interval = (repeat && intervalMs) ? intervalMs : delayMs;   // what restart() waits
             s.sig = id;
+            s.left = 0;
             s.flags = SCHED_ACTIVE | ((repeat && intervalMs) ? SCHED_REPEAT : 0);
             uint8_t active = activeScheduled();
             if (active > schedPeak) schedPeak = active;
@@ -793,14 +852,52 @@ uint8_t SignalSlot::activeScheduled() const {
     return n;
 }
 
-bool SignalSlot::cancel(SchedHandle h) {
-    if (h == SS_INVALID_HANDLE) return false;
+// The running timer a handle names, or nullptr for a stale or unknown handle.
+SignalSlot::Sched* SignalSlot::findSched(SchedHandle h) {
+    if (h == SS_INVALID_HANDLE) return nullptr;
     uint8_t  idx = (uint8_t)(h & SS_SCHED_INDEX_MASK);
     uint16_t gen = (uint16_t)(h >> SS_SCHED_INDEX_BITS);
-    if (idx >= SS_MAX_SCHEDULED) return false;
-    if (!(sched[idx].flags & SCHED_ACTIVE) || sched[idx].gen != gen) return false;   // stale handle
-    sched[idx].flags = 0;
+    if (idx >= SS_MAX_SCHEDULED) return nullptr;
+    if (!(sched[idx].flags & SCHED_ACTIVE) || sched[idx].gen != gen) return nullptr;   // stale handle
+    return &sched[idx];
+}
+
+bool SignalSlot::cancel(SchedHandle h) {
+    Sched* s = findSched(h);
+    if (!s) return false;
+    s->flags = 0;
     return true;
+}
+
+bool SignalSlot::restart(SchedHandle h) {
+    Sched* s = findSched(h);
+    if (!s) return false;
+    s->due = (uint32_t)SS_MILLIS() + s->interval;
+    return true;
+}
+
+bool SignalSlot::setPeriod(SchedHandle h, uint32_t ms) {
+    Sched* s = findSched(h);
+    if (!s) return false;
+    s->interval = ms;
+    if (!ms) s->flags &= (uint8_t)~SCHED_REPEAT;     // a 0 ms interval would fire on every update
+    s->due = (uint32_t)SS_MILLIS() + ms;
+    return true;
+}
+
+uint32_t SignalSlot::remaining(SchedHandle h) const {
+    const Sched* s = const_cast<SignalSlot*>(this)->findSched(h);
+    if (!s) return SS_NEVER;
+    int32_t d = (int32_t)(s->due - (uint32_t)SS_MILLIS());
+    return d > 0 ? (uint32_t)d : 0;
+}
+
+SchedHandle SignalSlot::repeat(uint16_t times, uint32_t everyMs, SignalRef id, Arg arg) {
+    if (!times || !everyMs) { diag(SS_DIAG_BAD_SIGNAL, id, 0); return SS_INVALID_HANDLE; }
+    SchedHandle h = schedule(id, everyMs, arg, true, everyMs);
+    Sched* s = findSched(h);
+    if (s) s->left = times;
+    return h;
 }
 
 uint8_t SignalSlot::cancelAll(SignalRef id) {
@@ -817,6 +914,7 @@ void SignalSlot::serviceScheduler(uint32_t now) {
         if (!(s.flags & SCHED_ACTIVE)) continue;
         if ((int32_t)(now - s.due) < 0) continue;            // rollover-safe compare
         if (!enqueue(s.sig, s.arg, 0)) continue;             // queue full: keep it and retry next update
+        if (s.left && --s.left == 0) { s.flags = 0; continue; }   // repeat(): that was the last one
         if (s.flags & SCHED_REPEAT) {
             s.due += s.interval;                              // drift-free
             if ((int32_t)(now - s.due) >= 0) s.due = now + s.interval;   // far behind: skip missed ticks
@@ -951,7 +1049,7 @@ bool SignalSlot::addPinInput(uint8_t pin, uint8_t kind, SignalId a, SignalId b, 
     timingDefaults();
     inputPoll = &SignalSlot::pollInputs;
     in->dig.rawSince = SS_MILLIS();
-    if (digitalRead(pin) == HIGH) in->flags = IN_RAW | IN_STABLE;
+    if (readPin(pin) == HIGH) in->flags = IN_RAW | IN_STABLE;
     in->a = a; in->b = b; in->c = c;
     return true;
 }
@@ -967,14 +1065,14 @@ bool SignalSlot::addButton(uint8_t pin, SignalRef onClick, SignalRef onLongPress
         return false;
     }
     if (inputCount >= SS_MAX_INPUTS) { diag(SS_DIAG_POOL_FULL, onClick, 0); return false; }
-    pinMode(pin, INPUT_PULLUP);
+    setPinMode(pin, INPUT_PULLUP);
     return addPinInput(pin, IN_BUTTON, onClick, onLongPress, onDoubleClick);
 }
 
 bool SignalSlot::addRepeatButton(uint8_t pin, SignalRef sig) {
     if (sig >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, sig, 0); return false; }
     if (inputCount >= SS_MAX_INPUTS) { diag(SS_DIAG_POOL_FULL, sig, 0); return false; }
-    pinMode(pin, INPUT_PULLUP);
+    setPinMode(pin, INPUT_PULLUP);
     return addPinInput(pin, IN_REPEAT, sig, SS_NONE, SS_NONE);
 }
 
@@ -993,9 +1091,9 @@ bool SignalSlot::setPressedLevel(uint8_t pin, uint8_t level) {
     for (uint8_t i = 0; i < inputCount; i++) {
         Input& in = inputs[i];
         if (in.pin != pin || (in.kind != IN_BUTTON && in.kind != IN_REPEAT)) continue;
-        pinMode(pin, level == HIGH ? SS_PULLDOWN : INPUT_PULLUP);
+        setPinMode(pin, level == HIGH ? SS_PULLDOWN : INPUT_PULLUP);
         // Start again from the level the pin has with the new wiring.
-        in.flags = (uint8_t)((level == HIGH ? IN_PRESS_HIGH : 0) | (digitalRead(pin) == HIGH ? (IN_RAW | IN_STABLE) : 0));
+        in.flags = (uint8_t)((level == HIGH ? IN_PRESS_HIGH : 0) | (readPin(pin) == HIGH ? (IN_RAW | IN_STABLE) : 0));
         in.dig.rawSince = SS_MILLIS();
         found = true;
     }
@@ -1011,7 +1109,7 @@ void SignalSlot::serviceInputs(uint32_t now) {
     for (uint8_t i = 0; i < inputCount; i++) {
         Input& in = inputs[i];
         if (in.kind > IN_REPEAT) continue;                  // analog pins and encoders have their own
-        bool high = digitalRead(in.pin) == HIGH;
+        bool high = readPin(in.pin) == HIGH;
 
         // Debounce: a new level must hold for debounceMs before it counts.
         if (high != ((in.flags & IN_RAW) != 0)) { in.flags ^= IN_RAW; in.dig.rawSince = now; }
@@ -1079,7 +1177,7 @@ bool SignalSlot::addAnalogInput(uint8_t pin, uint8_t kind, SignalId a, SignalId 
     Input* in = newInput(pin, kind, a);
     if (!in) return false;
     analogPoll = &SignalSlot::pollAnalog;
-    in->ana.sum = (uint32_t)(uint16_t)analogRead(pin) * 8u;
+    in->ana.sum = (uint32_t)(uint16_t)readAnalog(pin) * 8u;
     in->ana.high = high;
     in->ana.low = low;
     in->a = a; in->b = b;
@@ -1115,7 +1213,7 @@ void SignalSlot::serviceAnalog(uint32_t now) {
         Input& in = inputs[i];
         if (in.kind != IN_THRESHOLD && in.kind != IN_TRACK) continue;
         // The sum holds 8 x the average: each reading replaces 1/8 of it.
-        in.ana.sum = in.ana.sum - in.ana.sum / 8u + (uint16_t)analogRead(in.pin);
+        in.ana.sum = in.ana.sum - in.ana.sum / 8u + (uint16_t)readAnalog(in.pin);
         uint16_t value = (uint16_t)(in.ana.sum / 8u);
 
         if (in.kind == IN_TRACK) {
@@ -1137,8 +1235,8 @@ void SignalSlot::serviceAnalog(uint32_t now) {
 // (no change, or both pins changed at once: a step was missed).
 static const int8_t ssQuadrature[16] = { 0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0 };
 
-static inline uint8_t ssEncoderPins(uint8_t a, uint8_t b) {
-    return (uint8_t)((digitalRead(a) == HIGH ? 2 : 0) | (digitalRead(b) == HIGH ? 1 : 0));
+uint8_t SignalSlot::encoderPins(uint8_t a, uint8_t b) const {
+    return (uint8_t)((readPin(a) == HIGH ? 2 : 0) | (readPin(b) == HIGH ? 1 : 0));
 }
 
 bool SignalSlot::addEncoder(uint8_t pinA, uint8_t pinB, SignalRef sig, uint8_t stepsPerClick) {
@@ -1147,11 +1245,11 @@ bool SignalSlot::addEncoder(uint8_t pinA, uint8_t pinB, SignalRef sig, uint8_t s
         return false;
     }
     if (inputCount >= SS_MAX_INPUTS) { diag(SS_DIAG_POOL_FULL, sig, 0); return false; }
-    pinMode(pinA, INPUT_PULLUP);
-    pinMode(pinB, INPUT_PULLUP);
+    setPinMode(pinA, INPUT_PULLUP);
+    setPinMode(pinB, INPUT_PULLUP);
     Input* in = newInput(pinA, IN_ENCODER, sig);
     encoderPoll = &SignalSlot::pollEncoders;
-    uint8_t pins = ssEncoderPins(pinA, pinB);            // the encoder rests at a click now
+    uint8_t pins = encoderPins(pinA, pinB);              // the encoder rests at a click now
     in->enc.pinB = pinB;
     in->enc.state = (uint8_t)(pins << 2 | pins);
     in->enc.steps = stepsPerClick;
@@ -1163,7 +1261,7 @@ void SignalSlot::serviceEncoders(uint32_t) {
     for (uint8_t i = 0; i < inputCount; i++) {
         Input& in = inputs[i];
         if (in.kind != IN_ENCODER) continue;
-        uint8_t pins = ssEncoderPins(in.pin, in.enc.pinB);
+        uint8_t pins = encoderPins(in.pin, in.enc.pinB);
         uint8_t before = (uint8_t)(in.enc.state & 3);
         if (pins == before) continue;
         in.enc.count = (int8_t)(in.enc.count + ssQuadrature[before << 2 | pins]);
@@ -1199,8 +1297,13 @@ bool SignalSlot::onKey(Stream& from, char key, SignalRef sig) {
     return true;
 }
 
+// Up to 8 key events per update, so a burst cannot fill the queue at once.
+// Characters that go into a command line queue nothing, so more of them may
+// be read in one go: a fast stream must not overrun the serial buffer.
 void SignalSlot::serviceKeys(uint32_t) {
-    for (uint8_t n = 0; n < 8 && keyIn->available() > 0; n++) {   // a few per update
+    uint8_t events = 0;
+    // keyIn is checked every time: a command's slot may reset() the bus mid-loop.
+    for (uint8_t n = 0; n < 64 && events < 8 && keyIn && keyIn->available() > 0; n++) {
         int c = keyIn->read();
         if (c < 0) break;
         SignalId sig = SS_NONE, other = SS_NONE;
@@ -1208,11 +1311,353 @@ void SignalSlot::serviceKeys(uint32_t) {
             if (keys[i].key == (char)c) sig = keys[i].sig;
             else if (keys[i].key == 0) other = keys[i].sig;
         }
+#if SS_ENABLE_COMMANDS
+        if (sig == SS_NONE && cmdFeed) { cmdFeed(*this, (char)c); continue; }   // part of a command line
+#endif
         if (sig == SS_NONE && c != '\r' && c != '\n') sig = other;
-        if (sig != SS_NONE && !enqueue(sig, Arg::Int(c), 0)) diag(SS_DIAG_QUEUE_FULL, sig, 0);
+        if (sig == SS_NONE) continue;
+        events++;
+        if (!enqueue(sig, Arg::Int(c), 0)) diag(SS_DIAG_QUEUE_FULL, sig, 0);
     }
 }
 #endif
+
+// ---------------------------------------------------------------
+// Line commands: a non-blocking reader over the key stream
+// ---------------------------------------------------------------
+#if SS_ENABLE_COMMANDS
+// One character of a name that may sit in flash (AVR) or in RAM.
+static inline char ssNameChar(const char* p, uint8_t i, bool flash) {
+#if defined(__AVR__)
+    if (flash) return (char)pgm_read_byte(p + i);
+#else
+    (void)flash;
+#endif
+    return p[i];
+}
+static inline char ssLower(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c; }
+static inline bool ssSpace(char c) { return c == ' ' || c == '\t'; }
+
+bool SignalSlot::addCommand(Stream& from, const char* name, SignalRef sig, const char* help, bool flash) {
+    if (sig >= SS_MAX_SIGNALS || !name || !ssNameChar(name, 0, flash)) { diag(SS_DIAG_BAD_SIGNAL, sig, 0); return false; }
+    if (cmdCount >= SS_MAX_COMMANDS) { diag(SS_DIAG_POOL_FULL, sig, 0); return false; }
+    keyIn = &from;
+    keyPoll = &SignalSlot::pollKeys;
+    cmdFeed = &SignalSlot::cmdFeedHook;
+    Command& c = cmds[cmdCount++];
+    c.name = name;
+    c.help = help;
+    c.sig = sig;
+    c.flash = flash ? 1 : 0;
+    return true;
+}
+
+bool SignalSlot::onCommand(Stream& from, const char* name, SignalRef sig, const char* help) {
+    return addCommand(from, name, sig, help, false);
+}
+
+bool SignalSlot::onCommand(Stream& from, const __FlashStringHelper* name, SignalRef sig, const __FlashStringHelper* help) {
+    return addCommand(from, reinterpret_cast<const char*>(name), sig, reinterpret_cast<const char*>(help), true);
+}
+
+void SignalSlot::onUnknownCommand(SignalRef sig) {
+    if (sig >= SS_MAX_SIGNALS) { diag(SS_DIAG_BAD_SIGNAL, sig, 0); return; }
+    cmdUnknown = sig;
+    cmdUnknownSet = true;
+}
+
+void SignalSlot::printCommands(Print& out) {
+    for (uint8_t i = 0; i < cmdCount; i++) {
+        const Command& c = cmds[i];
+        uint8_t len = 0;
+        if (c.flash) out.print(reinterpret_cast<const __FlashStringHelper*>(c.name));
+        else out.print(c.name);
+        while (ssNameChar(c.name, len, c.flash)) len++;
+        if (c.help) {
+            do { out.print(' '); } while (++len < 12);   // help text in a column
+            if (c.flash) out.print(reinterpret_cast<const __FlashStringHelper*>(c.help));
+            else out.print(c.help);
+        }
+        out.println();
+    }
+}
+
+void SignalSlot::feedCommand(char c) {
+    if (c == '\r' || c == '\n') {                 // end of the line
+        if (cmdOverflow) diag(SS_DIAG_LINE_TOO_LONG, SS_NONE, 0);
+        else if (cmdLen) runCommandLine();
+        cmdLen = 0;
+        cmdOverflow = false;
+        return;
+    }
+    if (c == 8 || c == 127) {                     // backspace
+        if (cmdLen) cmdLen--;
+        return;
+    }
+    if (cmdLen < SS_COMMAND_LINE - 1) cmdLine[cmdLen++] = c;
+    else cmdOverflow = true;                      // dropped whole when the line ends
+}
+
+// Match the first word against the commands and emit at once, so the text the
+// slots receive (a pointer into cmdLine) is valid while they run.
+void SignalSlot::runCommandLine() {
+    cmdLine[cmdLen] = 0;
+    char* p = cmdLine;
+    while (ssSpace(*p)) p++;
+    if (!*p) return;                              // an empty line
+    uint8_t len = 0;
+    while (p[len] && !ssSpace(p[len])) len++;
+    char* args = p + len;
+    while (ssSpace(*args)) args++;
+    for (uint8_t i = 0; i < cmdCount; i++) {
+        const Command& c = cmds[i];
+        uint8_t k = 0;
+        while (k < len && ssLower(ssNameChar(c.name, k, c.flash)) == ssLower(p[k])) k++;
+        if (k == len && !ssNameChar(c.name, len, c.flash)) {
+            runEmitNow(c.sig, Arg::Str(args));
+            return;
+        }
+    }
+    if (cmdUnknownSet) runEmitNow(cmdUnknown, Arg::Str(p));
+}
+
+// Finds part `index` of the text: its start and length, or false.
+static bool ssArgPart(const char* args, uint8_t index, const char*& start, uint8_t& len) {
+    if (!args) return false;
+    const char* p = args;
+    for (uint8_t i = 0; ; i++) {
+        while (ssSpace(*p)) p++;
+        if (!*p) return false;
+        const char* q = p;
+        while (*q && !ssSpace(*q)) q++;
+        if (i == index) {
+            start = p;
+            len = (uint8_t)((q - p) > 250 ? 250 : (q - p));
+            return true;
+        }
+        p = q;
+    }
+}
+
+uint8_t SignalSlot::argCount(const char* args) {
+    uint8_t n = 0;
+    const char* start;
+    uint8_t len;
+    while (ssArgPart(args, n, start, len)) n++;
+    return n;
+}
+
+bool SignalSlot::argWord(const char* args, uint8_t index, char* out, uint8_t size) {
+    const char* start;
+    uint8_t len;
+    if (!out || !size || !ssArgPart(args, index, start, len)) return false;
+    if (len >= size) len = (uint8_t)(size - 1);
+    memcpy(out, start, len);
+    out[len] = 0;
+    return true;
+}
+
+long SignalSlot::argInt(const char* args, uint8_t index, long fallback) {
+    char buf[24];
+    if (!argWord(args, index, buf, sizeof(buf))) return fallback;
+    const char* digits = buf;
+    int base = 10;
+    if (buf[0] == '0' && (buf[1] == 'x' || buf[1] == 'X')) { digits = buf + 2; base = 16; }
+    if (!*digits) return fallback;
+    char* end;
+    long v = strtol(digits, &end, base);
+    return *end ? fallback : v;                   // something after the number: not a number
+}
+
+float SignalSlot::argFloat(const char* args, uint8_t index, float fallback) {
+    char buf[24];
+    if (!argWord(args, index, buf, sizeof(buf))) return fallback;
+    char* end;
+    double v = strtod(buf, &end);
+    return (*end || end == buf) ? fallback : (float)v;
+}
+#endif
+
+// ---------------------------------------------------------------
+// Sequences
+// ---------------------------------------------------------------
+#if SS_ENABLE_SEQUENCES
+void SSSequence::setWait_(uint32_t ms, uint8_t flags, const SignalId* ids, uint8_t count) {
+    flags_ = flags;
+    count_ = count;
+    got_ = 0;
+    for (uint8_t i = 0; i < count; i++) wait_[i] = ids[i];
+    if (ms != SS_FOREVER) { deadline_ = (uint32_t)SS_MILLIS() + ms; flags_ |= F_DEADLINE; }
+    result_ = SS_NONE;
+    arg_ = Arg();
+    state_ = WAIT;
+}
+
+void SSSequence::poll_(uint32_t ms) {
+    flags_ = 0;
+    count_ = 0;
+    if (ms != SS_FOREVER) { deadline_ = (uint32_t)SS_MILLIS() + ms; flags_ = F_DEADLINE; }
+    result_ = SS_NONE;
+    arg_ = Arg();
+    state_ = POLL;
+}
+
+bool SSSequence::pollExpired_() const {
+    return (flags_ & F_DEADLINE) && (int32_t)((uint32_t)SS_MILLIS() - deadline_) >= 0;
+}
+
+void SSSequence::pollEnd_(bool ok) {
+    result_ = ok ? SS_ANY : SS_NONE;              // SS_NONE: the time ran out first
+    state_ = RUN;
+}
+
+bool SignalSlot::startSequence(SSSequence& seq) {
+    if (seq.state_ == SSSequence::RUN || !seq.body_) return false;   // its own code is running
+    uint8_t i = 0;
+    while (i < seqCount && seqs[i] != &seq) i++;
+    if (i == seqCount) {                          // first start: take a place
+        if (seqCount >= SS_MAX_SEQUENCES) { diag(SS_DIAG_POOL_FULL, SS_NONE, 0); return false; }
+        seqs[seqCount++] = &seq;
+        seqResume = &SignalSlot::seqResumeHook;
+        seqService = &SignalSlot::seqServiceHook;
+    }
+    seq.line_ = 0;
+    seq.flags_ = 0;
+    seq.count_ = 0;
+    seq.result_ = 0;
+    seq.arg_ = Arg();
+    seq.state_ = SSSequence::RUN;
+    runSequence(seq);
+    return true;
+}
+
+void SignalSlot::stopSequence(SSSequence& seq) {
+    seq.state_ = SSSequence::IDLE;
+    seq.line_ = 0;
+}
+
+// Runs the steps up to the next wait. Returning without waiting ends it.
+void SignalSlot::runSequence(SSSequence& s) {
+    s.body_(s);
+    if (s.state_ == SSSequence::RUN) { s.state_ = SSSequence::IDLE; s.line_ = 0; }
+}
+
+void SignalSlot::resumeSequences(SignalId id, const Arg& arg) {
+    const uint8_t n = seqCount;                   // sequences started from here wait for a later event
+    for (uint8_t i = 0; i < n && i < seqCount; i++) {
+        SSSequence& s = *seqs[i];
+        if (s.state_ != SSSequence::WAIT) continue;
+        uint8_t j = 0;
+        while (j < s.count_ && s.wait_[j] != id) j++;
+        if (j == s.count_) continue;
+        if (s.flags_ & SSSequence::F_ALL) {
+            s.got_ = (uint8_t)(s.got_ | (1u << j));
+            if (s.got_ != (uint8_t)((1u << s.count_) - 1)) continue;   // not all of them yet
+        }
+        s.result_ = id;
+        s.arg_ = arg;
+        s.state_ = SSSequence::RUN;
+        runSequence(s);
+    }
+}
+
+void SignalSlot::serviceSequences(uint32_t now) {
+    for (uint8_t i = 0; i < seqCount; i++) {
+        SSSequence& s = *seqs[i];
+        if (s.state_ == SSSequence::POLL) {
+            runSequence(s);                       // SS_WAIT_UNTIL checks its condition
+        } else if (s.state_ == SSSequence::WAIT && (s.flags_ & SSSequence::F_DEADLINE) &&
+                   (int32_t)(now - s.deadline_) >= 0) {
+            s.result_ = SS_NONE;                  // time ran out
+            s.arg_ = Arg();
+            s.state_ = SSSequence::RUN;
+            runSequence(s);
+        }
+    }
+}
+#endif
+
+// ---------------------------------------------------------------
+// Channels and mailboxes
+// ---------------------------------------------------------------
+// Byte by byte rather than memcpy: these run inside interrupts, and on
+// ESP8266 and ESP32 code an interrupt calls must not sit in flash.
+static inline void SS_ISR_ATTR ssCopy(uint8_t* to, const uint8_t* from, uint8_t n) {
+    while (n--) *to++ = *from++;
+}
+
+bool SS_ISR_ATTR ssRingPush(SSRingState& r, uint8_t* buf, uint8_t size, uint8_t capacity, const void* item) {
+    SS_CRIT_VAR;
+    bool ok = false;
+    SS_LOCK();
+    if (r.count < capacity) {
+        uint16_t slot = (uint16_t)((r.head + r.count) % capacity);
+        ssCopy(buf + slot * size, static_cast<const uint8_t*>(item), size);
+        r.count++;
+        if (r.count > r.peak) r.peak = r.count;
+        ok = true;
+    } else if (r.dropped < 0xFFFF) {
+        r.dropped++;
+    }
+    SS_UNLOCK();
+    return ok;
+}
+
+bool SS_ISR_ATTR ssRingPop(SSRingState& r, uint8_t* buf, uint8_t size, uint8_t capacity, void* item) {
+    SS_CRIT_VAR;
+    bool ok = false;
+    SS_LOCK();
+    if (r.count) {
+        ssCopy(static_cast<uint8_t*>(item), buf + (uint16_t)r.head * size, size);
+        r.head = (uint8_t)((r.head + 1) % capacity);
+        r.count--;
+        ok = true;
+    }
+    SS_UNLOCK();
+    return ok;
+}
+
+uint16_t ssRingDropped(const SSRingState& r) {
+    SS_CRIT_VAR;
+    SS_LOCK();
+    uint16_t d = r.dropped;
+    SS_UNLOCK();
+    return d;
+}
+
+void ssRingClear(SSRingState& r) {
+    SS_CRIT_VAR;
+    SS_LOCK();
+    r.head = 0;
+    r.count = 0;
+    SS_UNLOCK();
+}
+
+void SS_ISR_ATTR ssBoxWrite(SSBoxState& b, uint8_t* buf, uint8_t size, const void* item) {
+    SS_CRIT_VAR;
+    SS_LOCK();
+    ssCopy(buf, static_cast<const uint8_t*>(item), size);
+    if (++b.version == 0) b.version = 1;          // 0 means "never written"
+    SS_UNLOCK();
+}
+
+bool SS_ISR_ATTR ssBoxRead(SSBoxState& b, const uint8_t* buf, uint8_t size, void* item, uint16_t& seen) {
+    SS_CRIT_VAR;
+    SS_LOCK();
+    ssCopy(static_cast<uint8_t*>(item), buf, size);
+    bool changed = b.version != seen;
+    seen = b.version;
+    SS_UNLOCK();
+    return changed;
+}
+
+uint16_t ssBoxVersion(const SSBoxState& b) {
+    SS_CRIT_VAR;
+    SS_LOCK();
+    uint16_t v = b.version;
+    SS_UNLOCK();
+    return v;
+}
 
 // ---------------------------------------------------------------
 // Last fired: time and value of each signal's last fire
@@ -1360,6 +1805,10 @@ void SignalSlot::printSystemState(Print& out) {
     out.print(F("queue: ")); out.print((int)qCount); out.print('/'); out.print((int)SS_QUEUE_SIZE);
     out.print(F("  peak ")); out.print((int)qPeak);
     out.print(F("  dropped: ")); out.println((unsigned)droppedEvents());
+#if SS_ENABLE_URGENT
+    out.print(F("urgent queue: ")); out.print((int)uCount); out.print('/'); out.print((int)SS_URGENT_QUEUE_SIZE);
+    out.print(F("  peak ")); out.println((int)uPeak);
+#endif
 
     for (uint8_t id = 0; id < SS_MAX_SIGNALS; id++) {
         uint8_t c = 0;

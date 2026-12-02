@@ -3,6 +3,57 @@
 Versions follow semantic versioning: a change that can break a working sketch raises the first
 number, new features raise the second, fixes raise the third.
 
+## 1.2.0
+
+Six features for bigger projects such as machine controllers: urgent signals, sequences,
+channels and mailboxes, commands with numbers, timer control, and inputs read through your own
+function. Sketches written for 1.0 and 1.1 work unchanged.
+
+- `setUrgent(SIG_STOP)` gives a signal a queue of its own, which `update()` empties before it
+  takes the next normal event. An emergency stop then waits at most for the slot that is
+  running, and a full normal queue cannot keep it out. It works with `emit()`, `emitFromISR()`,
+  timers, chains and inputs, and together with `setLatestOnly()`. `queuedUrgent()` and
+  `peakUrgent()` show how full the urgent queue is. Switch: `SS_ENABLE_URGENT`; size:
+  `SS_URGENT_QUEUE_SIZE`.
+- Sequences: steps that wait, written one after the other in one function. `SS_AWAIT` waits for
+  one of up to 4 signals, `SS_AWAIT_ALL` for all of them, `SS_DELAY` for a time and
+  `SS_WAIT_UNTIL` for a condition, each with a time limit or `SS_FOREVER`. `timedOut()`,
+  `signal()` and `arg()` tell how a wait ended. `startSequence()`, `stopSequence()` and
+  `SS_EXIT` start and end them. No heap and no stack per sequence: each `SSSequence` takes about
+  22 bytes. Switch: `SS_ENABLE_SEQUENCES`; sizes: `SS_MAX_SEQUENCES`, `SS_SEQ_MAX_WAIT`.
+- `SSChannel<T, N>` is a queue of N values of any plain type, and `SSMailbox<T>` keeps only the
+  newest value. Both copy the data in and out and are safe from interrupts and from the other
+  core of an ESP32 or Pico, for data bigger than the 4-byte value of an event. They need no
+  setting and work on every board.
+- `onCommand(Serial, "goto", SIG_GOTO)` runs a command typed in the Serial Monitor, with the rest
+  of the line as text. `argInt()`, `argFloat()`, `argWord()` and `argCount()` take it apart.
+  `onUnknownCommand()` catches every other line, and `printCommands()` lists the commands with
+  their help. Names and help can be `F("...")` text in flash. A line that is too long is dropped
+  and reported with the new problem code 8, `SS_DIAG_LINE_TOO_LONG`. Switch: `SS_ENABLE_COMMANDS`
+  (it needs the inputs); sizes: `SS_MAX_COMMANDS`, `SS_COMMAND_LINE`.
+- Timer control: `restart()` makes a timer wait its whole time again, `setPeriod()` gives a
+  running timer a new time, `remaining()` tells how long until it fires, and
+  `repeat(3, 200, SIG_BEEP)` fires a set number of times.
+- `setPinReader()` and `setAnalogReader()` read every input through your own function, so
+  buttons, pins, encoders and analog inputs work on I/O expanders, shift registers and
+  multiplexers. With a reader set, the library leaves `pinMode()` to the sketch.
+- `update()` now reads up to 64 typed characters at a time, of which up to 8 can fire keys. In
+  1.1 it read 8 characters.
+- Urgent signals, sequences and commands are on for SMALL and LARGE and off for TINY. Each can
+  be switched on for TINY in `SignalSlotSettings.h`, which lists the new settings, and the
+  Settings example prints them.
+- RAM with the default settings: 534 B on an Uno (522 B in 1.1.0), 1,618 B on a Mega (1,436 B),
+  4,416 B on 32-bit boards (3,960 B). On the Uno, the 12 bytes pay for the two readers and the
+  count of `repeat()`. Switched on there, urgent signals cost 17 B, sequences 9 B and commands
+  63 B.
+- New examples UrgentStop, Sequence, Channels, Commands, TimerControl and Expander. Sequence
+  homes a machine axis with a limit switch, and UrgentStop runs on the Uno without the urgent
+  queue to show the difference it makes. The README has a step for each feature, each a complete
+  sketch.
+- The host example runner can now type whole lines, call an interrupt when a pin changes, and
+  let pins change during `delay()`, as on a board.
+- 731 checks in 25 settings combinations, 99.9 % of the library's lines run by the tests.
+
 ## 1.1.0
 
 New inputs, shorter timer calls, a trace, and a record of when each signal last fired. Sketches

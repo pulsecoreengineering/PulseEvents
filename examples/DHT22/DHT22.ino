@@ -1,5 +1,5 @@
 /*
- * DHT22 - a slow, blocking sensor read, done the SignalSlot way
+ * DHT22 - a slow, blocking sensor read, done the PulseEvents way
  *
  * Reading a DHT22 takes about 5 ms, and the Adafruit library switches
  * interrupts off for most of it. So the sensor is read in one slot only, on a
@@ -18,15 +18,15 @@
  * with a 10k resistor from data to VCC (modules usually have it), VCC to
  * 3.3 V or 5 V, GND to GND. Open the Serial Monitor at 115200 baud.
  */
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 #include <DHT.h>                       // "DHT sensor library" by Adafruit
 
 enum Sig : SignalId { SIG_READ_DHT, SIG_TEMP, SIG_HUMIDITY, SIG_DHT_ERROR, SIG_SENSOR_FAULT, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows");
 
 const uint8_t DHT_PIN = 4;
 
-SignalSlot ss;
+PulseEvents events;
 DHT dht(DHT_PIN, DHT22);
 bool machineBusy = false;              // set this while the machine is moving
 
@@ -36,11 +36,11 @@ void readDht() {
   float t = dht.readTemperature();
   float h = dht.readHumidity();        // no second read: the library returns the same sample
   if (isnan(t) || isnan(h)) {
-    ss.emit(SIG_DHT_ERROR);
+    events.emit(SIG_DHT_ERROR);
     return;
   }
-  ss.emit(SIG_TEMP, Arg::Float(t));
-  ss.emit(SIG_HUMIDITY, Arg::Float(h));
+  events.emit(SIG_TEMP, Arg::Float(t));
+  events.emit(SIG_HUMIDITY, Arg::Float(h));
 }
 
 // Everything else reacts to the values and never waits for the sensor.
@@ -54,18 +54,18 @@ bool okToRead() { return !machineBusy; }   // never block while the machine move
 void setup() {
   Serial.begin(115200);
   dht.begin();
-  ss.connect(SIG_READ_DHT, readDht);
-  ss.connect(SIG_TEMP, showTemp);
-  ss.connect(SIG_HUMIDITY, showHumidity);
-  ss.connect(SIG_DHT_ERROR, readFailed);
-  ss.connect(SIG_SENSOR_FAULT, sensorDead);
+  events.connect(SIG_READ_DHT, readDht);
+  events.connect(SIG_TEMP, showTemp);
+  events.connect(SIG_HUMIDITY, showHumidity);
+  events.connect(SIG_DHT_ERROR, readFailed);
+  events.connect(SIG_SENSOR_FAULT, sensorDead);
 
-  ss.every(2500, SIG_READ_DHT);                        // the DHT22 needs 2 s between reads
-  ss.setCondition(SIG_READ_DHT, okToRead);             // skip a read while the machine is busy
-  ss.addWatchdog(SIG_TEMP, SIG_TEMP, 10000, SIG_SENSOR_FAULT);   // a good reading at least every 10 s
-  ss.armWatchdog(SIG_TEMP);                            // count from now, so a sensor dead at boot is caught too
+  events.every(2500, SIG_READ_DHT);                        // the DHT22 needs 2 s between reads
+  events.setCondition(SIG_READ_DHT, okToRead);             // skip a read while the machine is busy
+  events.addWatchdog(SIG_TEMP, SIG_TEMP, 10000, SIG_SENSOR_FAULT);   // a good reading at least every 10 s
+  events.armWatchdog(SIG_TEMP);                            // count from now, so a sensor dead at boot is caught too
 }
 
 void loop() {
-  ss.update();
+  events.update();
 }

@@ -11,6 +11,7 @@ class TwoWire {
 public:
     uint8_t expanderBits = 0xFF;                  // the PCF8574's eight inputs, all high
     void begin() {}
+    void setClock(uint32_t) {}
     void beginTransmission(uint8_t) {}
     size_t write(uint8_t) { return 1; }
     uint8_t endTransmission() { return 0; }

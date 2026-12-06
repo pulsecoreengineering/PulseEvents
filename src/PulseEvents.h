@@ -1,5 +1,5 @@
 /*
- * SignalSlot.h - tiny static event bus + rules layer for microcontrollers
+ * PulseEvents.h - tiny static event bus + rules layer for microcontrollers
  *
  * Features:
  *   - signals are small integer ids (no string compares, no PROGMEM tricks)
@@ -13,52 +13,52 @@
  * Author: Alex Gabriel Malisa
  * License: MIT
  */
-#ifndef SIGNALSLOT_H
-#define SIGNALSLOT_H
+#ifndef PULSEEVENTS_H
+#define PULSEEVENTS_H
 
 #include <Arduino.h>
 #include <Print.h>
 #include <stdint.h>
-#include "SignalSlotConfig.h"
+#include "PulseEventsConfig.h"
 
 // ---------------------------------------------------------------
 // Basic types
 // ---------------------------------------------------------------
-typedef uint8_t  SignalId;                 // 0 .. SS_MAX_SIGNALS-1
+typedef uint8_t  SignalId;                 // 0 .. PE_MAX_SIGNALS-1
 typedef uint16_t SchedHandle;              // scheduler handle (generation + index)
 typedef uint8_t  SlotHandle;               // returned by connect(); 0 = not connected
 
-static const SignalId    SS_ANY            = 0xFF;    // wildcard (connectAll)
-static const SignalId    SS_NONE           = 0xFE;    // reserved / tombstone
-static const SchedHandle SS_INVALID_HANDLE = 0xFFFF;
-static const uint32_t    SS_NEVER          = 0xFFFFFFFF;  // msSince(): the signal has not fired
+static const SignalId    PE_ANY            = 0xFF;    // wildcard (connectAll)
+static const SignalId    PE_NONE           = 0xFE;    // reserved / tombstone
+static const SchedHandle PE_INVALID_HANDLE = 0xFFFF;
+static const uint32_t    PE_NEVER          = 0xFFFFFFFF;  // msSince(): the signal has not fired
 
 // How every function takes a signal: a number, a plain enum or an enum class all
 // convert to it, so `enum class Sig : SignalId { Start, Stop };` works without
-// casts: ss.emit(Sig::Start). It is one byte and costs nothing at run time.
-template <bool B> struct SSEnableIf {};
-template <> struct SSEnableIf<true> { typedef int type; };
-template <class T> struct SSIsEnum { enum { value = __is_enum(T) }; };   // no <type_traits> on AVR
+// casts: events.emit(Sig::Start). It is one byte and costs nothing at run time.
+template <bool B> struct PEEnableIf {};
+template <> struct PEEnableIf<true> { typedef int type; };
+template <class T> struct PEIsEnum { enum { value = __is_enum(T) }; };   // no <type_traits> on AVR
 struct SignalRef {
     SignalId v;
     SignalRef(SignalId id) : v(id) {}
     template <class E>
-    SignalRef(E e, typename SSEnableIf<SSIsEnum<E>::value>::type = 0) : v(static_cast<SignalId>(e)) {}
+    SignalRef(E e, typename PEEnableIf<PEIsEnum<E>::value>::type = 0) : v(static_cast<SignalId>(e)) {}
     operator SignalId() const { return v; }
 };
-static const SlotHandle  SS_NO_SLOT        = 0;
-static const uint32_t    SS_NO_DEADLINE    = 0xFFFFFFFFUL;   // msUntilNext(): nothing timed is pending
+static const SlotHandle  PE_NO_SLOT        = 0;
+static const uint32_t    PE_NO_DEADLINE    = 0xFFFFFFFFUL;   // msUntilNext(): nothing timed is pending
 
 // Put this on your own interrupt handlers that call emitFromISR():
-//     void SS_ISR_ATTR onPin() { ss.emitFromISR(SIG_PIN); }
+//     void PE_ISR_ATTR onPin() { events.emitFromISR(SIG_PIN); }
 // ESP8266 requires ISRs, and the code they call, to live in IRAM; so does ESP32
 // when its core registers ISRs as IRAM-only (ARDUINO_ISR_ATTR). Empty elsewhere.
 #if defined(ESP32) && defined(ARDUINO_ISR_ATTR)
-  #define SS_ISR_ATTR ARDUINO_ISR_ATTR
+  #define PE_ISR_ATTR ARDUINO_ISR_ATTR
 #elif defined(ESP32) || defined(ESP8266)
-  #define SS_ISR_ATTR IRAM_ATTR
+  #define PE_ISR_ATTR IRAM_ATTR
 #else
-  #define SS_ISR_ATTR
+  #define PE_ISR_ATTR
 #endif
 
 // Payload carried by an event. 4 bytes, copied by value into the queue, so it
@@ -69,8 +69,8 @@ union Arg {
     float       f;
     const char* s;
     void*       p;
-#if SS_ENABLE_WIDE_ARG
-    // 8-byte payload (SS_ENABLE_WIDE_ARG): every queued event, schedule and
+#if PE_ENABLE_WIDE_ARG
+    // 8-byte payload (PE_ENABLE_WIDE_ARG): every queued event, schedule and
     // debounce entry grows by 4 bytes on 32-bit and AVR boards.
     int64_t     l;
     uint64_t    ul;
@@ -93,34 +93,34 @@ union Arg {
 
 // Diagnostic codes delivered to the optional diagnostics callback.
 // (Codes, not strings, so diagnostics cost zero RAM.)
-enum SSDiag {
-    SS_DIAG_QUEUE_FULL   = 1,   // event dropped, queue full           (detail = 0)
-    SS_DIAG_CHAIN_DEPTH  = 2,   // emit->emit cycle or emitNow nesting cut off (detail = hops or nesting level)
-    SS_DIAG_SLOW_SLOT    = 3,   // slot ran longer than threshold      (detail = ms, clamped to 255)
-    SS_DIAG_BAD_SIGNAL   = 4,   // id >= SS_MAX_SIGNALS, or another argument out of range
-    SS_DIAG_POOL_FULL    = 5,   // slot / dependency / chain / debounce / input / key pool is full
-    SS_DIAG_SCHED_FULL   = 6,   // scheduler table full
-    SS_DIAG_WATCHDOG     = 7,   // a watchdog ran out; id = the signal it waited for
-    SS_DIAG_LINE_TOO_LONG = 8   // a command line longer than SS_COMMAND_LINE was dropped
+enum PEDiag {
+    PE_DIAG_QUEUE_FULL   = 1,   // event dropped, queue full           (detail = 0)
+    PE_DIAG_CHAIN_DEPTH  = 2,   // emit->emit cycle or emitNow nesting cut off (detail = hops or nesting level)
+    PE_DIAG_SLOW_SLOT    = 3,   // slot ran longer than threshold      (detail = ms, clamped to 255)
+    PE_DIAG_BAD_SIGNAL   = 4,   // id >= PE_MAX_SIGNALS, or another argument out of range
+    PE_DIAG_POOL_FULL    = 5,   // slot / dependency / chain / debounce / input / key pool is full
+    PE_DIAG_SCHED_FULL   = 6,   // scheduler table full
+    PE_DIAG_WATCHDOG     = 7,   // a watchdog ran out; id = the signal it waited for
+    PE_DIAG_LINE_TOO_LONG = 8   // a command line longer than PE_COMMAND_LINE was dropped
 };
 
 // Members that interrupts call must be inlined into them, not called in flash.
-#define SS_INLINE inline __attribute__((always_inline))
+#define PE_INLINE inline __attribute__((always_inline))
 
 // ---------------------------------------------------------------
 // Channels and mailboxes: data bigger than an Arg, passed by copy
 // ---------------------------------------------------------------
 // The work is done here, once, for every type; the templates below only pass
 // the sizes. Safe from interrupts and from the other core (ESP32, Pico).
-struct SSRingState { uint8_t head; uint8_t count; uint8_t peak; uint16_t dropped; };
-bool     ssRingPush(SSRingState& r, uint8_t* buf, uint8_t size, uint8_t capacity, const void* item);
-bool     ssRingPop(SSRingState& r, uint8_t* buf, uint8_t size, uint8_t capacity, void* item);
-uint16_t ssRingDropped(const SSRingState& r);
-void     ssRingClear(SSRingState& r);
-struct SSBoxState { uint16_t version; uint16_t seen; };
-void     ssBoxWrite(SSBoxState& b, uint8_t* buf, uint8_t size, const void* item);
-bool     ssBoxRead(SSBoxState& b, const uint8_t* buf, uint8_t size, void* item, uint16_t& seen);
-uint16_t ssBoxVersion(const SSBoxState& b);
+struct PERingState { uint8_t head; uint8_t count; uint8_t peak; uint16_t dropped; };
+bool     peRingPush(PERingState& r, uint8_t* buf, uint8_t size, uint8_t capacity, const void* item);
+bool     peRingPop(PERingState& r, uint8_t* buf, uint8_t size, uint8_t capacity, void* item);
+uint16_t peRingDropped(const PERingState& r);
+void     peRingClear(PERingState& r);
+struct PEBoxState { uint16_t version; uint16_t seen; };
+void     peBoxWrite(PEBoxState& b, uint8_t* buf, uint8_t size, const void* item);
+bool     peBoxRead(PEBoxState& b, const uint8_t* buf, uint8_t size, void* item, uint16_t& seen);
+uint16_t peBoxVersion(const PEBoxState& b);
 
 // A queue of N values of type T, for data that does not fit an Arg: a position,
 // a CAN frame, a block of samples. push() copies a value in and pop() copies the
@@ -130,23 +130,23 @@ uint16_t ssBoxVersion(const SSBoxState& b);
 // and emits a signal; the slot for that signal pops everything waiting.
 // T must be a plain struct or number (copied byte by byte), up to 255 bytes.
 template <class T, uint8_t N>
-class SSChannel {
+class PEChannel {
     static_assert(N >= 1, "a channel needs at least one place");
     static_assert(sizeof(T) <= 255, "a channel item can be at most 255 bytes");
 public:
-    constexpr SSChannel() {}
-    SS_INLINE bool push(const T& v) { return ssRingPush(st_, bytes(), (uint8_t)sizeof(T), N, &v); }
-    SS_INLINE bool pop(T& v)        { return ssRingPop(st_, bytes(), (uint8_t)sizeof(T), N, &v); }
+    constexpr PEChannel() {}
+    PE_INLINE bool push(const T& v) { return peRingPush(st_, bytes(), (uint8_t)sizeof(T), N, &v); }
+    PE_INLINE bool pop(T& v)        { return peRingPop(st_, bytes(), (uint8_t)sizeof(T), N, &v); }
     uint8_t  count() const    { return st_.count; }
     bool     isEmpty() const  { return st_.count == 0; }
     uint8_t  capacity() const { return N; }
     uint8_t  peak() const     { return st_.peak; }        // most values waiting at once
-    uint16_t dropped() const  { return ssRingDropped(st_); }
-    void     clear()          { ssRingClear(st_); }
+    uint16_t dropped() const  { return peRingDropped(st_); }
+    void     clear()          { peRingClear(st_); }
 private:
-    SS_INLINE uint8_t* bytes() { return reinterpret_cast<uint8_t*>(buf_); }
+    PE_INLINE uint8_t* bytes() { return reinterpret_cast<uint8_t*>(buf_); }
     T buf_[N] {};
-    SSRingState st_ {};
+    PERingState st_ {};
 };
 
 // The latest value of type T, for state where only the newest value counts: a
@@ -155,66 +155,66 @@ private:
 // and from the other core. Several readers can each keep their own place with
 // read(v, seen), starting from seen = 0.
 template <class T>
-class SSMailbox {
+class PEMailbox {
     static_assert(sizeof(T) <= 255, "a mailbox value can be at most 255 bytes");
 public:
-    constexpr SSMailbox() {}
-    SS_INLINE void write(const T& v)            { ssBoxWrite(st_, bytes(), (uint8_t)sizeof(T), &v); }
-    SS_INLINE bool read(T& v)                   { return ssBoxRead(st_, bytes(), (uint8_t)sizeof(T), &v, st_.seen); }
-    SS_INLINE bool read(T& v, uint16_t& seen)   { return ssBoxRead(st_, bytes(), (uint8_t)sizeof(T), &v, seen); }
-    uint16_t version() const  { return ssBoxVersion(st_); }   // counts the writes; 0 = never written
+    constexpr PEMailbox() {}
+    PE_INLINE void write(const T& v)            { peBoxWrite(st_, bytes(), (uint8_t)sizeof(T), &v); }
+    PE_INLINE bool read(T& v)                   { return peBoxRead(st_, bytes(), (uint8_t)sizeof(T), &v, st_.seen); }
+    PE_INLINE bool read(T& v, uint16_t& seen)   { return peBoxRead(st_, bytes(), (uint8_t)sizeof(T), &v, seen); }
+    uint16_t version() const  { return peBoxVersion(st_); }   // counts the writes; 0 = never written
     bool     hasValue() const { return version() != 0; }
 private:
-    SS_INLINE uint8_t* bytes() { return reinterpret_cast<uint8_t*>(&buf_); }
+    PE_INLINE uint8_t* bytes() { return reinterpret_cast<uint8_t*>(&buf_); }
     T buf_ {};
-    SSBoxState st_ {};
+    PEBoxState st_ {};
 };
 
-#if SS_ENABLE_SEQUENCES
+#if PE_ENABLE_SEQUENCES
 // ---------------------------------------------------------------
 // Sequences: steps that wait, written as straight-line code
 // ---------------------------------------------------------------
-static const uint32_t SS_FOREVER = 0xFFFFFFFFUL;   // a wait with no time limit
+static const uint32_t PE_FOREVER = 0xFFFFFFFFUL;   // a wait with no time limit
 
 // A sequence is a function that runs step by step. At each wait it returns, and
 // the bus calls it again when the wait is over, so it continues at that step:
 //
-//   SSSequence homing(homingSteps);           // a global, like the bus
-//   void homingSteps(SSSequence& seq) {
-//     SS_BEGIN(seq);
-//     ss.emit(SIG_SEEK);
-//     SS_AWAIT(seq, 5000, SIG_LIMIT);          // the limit switch, or 5 s
-//     if (seq.timedOut()) { ss.emit(SIG_ALARM); SS_EXIT(seq); }
-//     SS_DELAY(seq, 200);
-//     SS_END(seq);
+//   PESequence homing(homingSteps);           // a global, like the bus
+//   void homingSteps(PESequence& seq) {
+//     PE_BEGIN(seq);
+//     events.emit(SIG_SEEK);
+//     PE_AWAIT(seq, 5000, SIG_LIMIT);          // the limit switch, or 5 s
+//     if (seq.timedOut()) { events.emit(SIG_ALARM); PE_EXIT(seq); }
+//     PE_DELAY(seq, 200);
+//     PE_END(seq);
 //   }
-//   ss.startSequence(homing);
+//   events.startSequence(homing);
 //
 // Rules, because the function really returns at every wait:
 // - Values that must survive a wait go in globals or statics, not locals. A
 //   local declared before a wait in the same block is a compile error
 //   ("jump to case label").
-// - The SS_ macros go in the sequence function itself, not in functions it
+// - The PE_ macros go in the sequence function itself, not in functions it
 //   calls, at most one per line, and not inside a switch statement.
-struct SSSequence {
-    typedef void (*Body)(SSSequence&);
-    constexpr explicit SSSequence(Body body) : body_(body) {}
+struct PESequence {
+    typedef void (*Body)(PESequence&);
+    constexpr explicit PESequence(Body body) : body_(body) {}
 
     bool     isRunning() const { return state_ != IDLE; }
-    bool     timedOut() const  { return result_ == SS_NONE; }   // the last wait ran out of time
-    SignalId signal() const    { return result_; }               // the signal that ended the last SS_AWAIT
+    bool     timedOut() const  { return result_ == PE_NONE; }   // the last wait ran out of time
+    SignalId signal() const    { return result_; }               // the signal that ended the last PE_AWAIT
     Arg      arg() const       { return arg_; }                  // the value that signal carried
 
-    // ---- for the SS_ macros and the bus; not meant to be called directly ----
+    // ---- for the PE_ macros and the bus; not meant to be called directly ----
     enum { IDLE = 0, RUN, WAIT, POLL };
     enum { F_DEADLINE = 1, F_ALL = 2 };
     template <class... T> void awaitAny_(uint32_t ms, T... ids) {
-        static_assert(sizeof...(T) >= 1 && sizeof...(T) <= SS_SEQ_MAX_WAIT, "SS_AWAIT names 1 to SS_SEQ_MAX_WAIT signals");
+        static_assert(sizeof...(T) >= 1 && sizeof...(T) <= PE_SEQ_MAX_WAIT, "PE_AWAIT names 1 to PE_SEQ_MAX_WAIT signals");
         const SignalId list[] = { static_cast<SignalId>(ids)... };   // numbers, enums and enum classes
         setWait_(ms, 0, list, (uint8_t)sizeof...(T));
     }
     template <class... T> void awaitAll_(uint32_t ms, T... ids) {
-        static_assert(sizeof...(T) >= 1 && sizeof...(T) <= SS_SEQ_MAX_WAIT, "SS_AWAIT_ALL names 1 to SS_SEQ_MAX_WAIT signals");
+        static_assert(sizeof...(T) >= 1 && sizeof...(T) <= PE_SEQ_MAX_WAIT, "PE_AWAIT_ALL names 1 to PE_SEQ_MAX_WAIT signals");
         const SignalId list[] = { static_cast<SignalId>(ids)... };   // numbers, enums and enum classes
         setWait_(ms, F_ALL, list, (uint8_t)sizeof...(T));
     }
@@ -233,45 +233,45 @@ struct SSSequence {
     uint8_t  count_ {};
     uint8_t  got_ {};
     SignalId result_ {};
-    SignalId wait_[SS_SEQ_MAX_WAIT] {};
+    SignalId wait_[PE_SEQ_MAX_WAIT] {};
 };
 
-// Start and end of the steps. SS_EXIT ends the sequence early.
-#define SS_BEGIN(s)  switch ((s).line_) { case 0:
-#define SS_END(s)    } (void)(s)
-#define SS_EXIT(s)   do { (void)(s); return; } while (0)
-// Wait until any one of the signals fires, or `ms` pass (SS_FOREVER: no limit).
+// Start and end of the steps. PE_EXIT ends the sequence early.
+#define PE_BEGIN(s)  switch ((s).line_) { case 0:
+#define PE_END(s)    } (void)(s)
+#define PE_EXIT(s)   do { (void)(s); return; } while (0)
+// Wait until any one of the signals fires, or `ms` pass (PE_FOREVER: no limit).
 // Afterwards seq.signal() says which one fired, seq.arg() its value, and
 // seq.timedOut() whether time ran out first.
-#define SS_AWAIT(s, ms, ...) \
+#define PE_AWAIT(s, ms, ...) \
     do { (s).line_ = __LINE__; (s).awaitAny_((uint32_t)(ms), __VA_ARGS__); return; case __LINE__:; } while (0)
 // Wait until every one of the signals has fired (in any order), or `ms` pass.
-#define SS_AWAIT_ALL(s, ms, ...) \
+#define PE_AWAIT_ALL(s, ms, ...) \
     do { (s).line_ = __LINE__; (s).awaitAll_((uint32_t)(ms), __VA_ARGS__); return; case __LINE__:; } while (0)
 // Wait `ms` milliseconds.
-#define SS_DELAY(s, ms) \
+#define PE_DELAY(s, ms) \
     do { (s).line_ = __LINE__; (s).delay_((uint32_t)(ms)); return; case __LINE__:; } while (0)
 // Wait until `cond` is true, checked on every update(), or `ms` pass. `cond` is
 // evaluated several times, so it must not change anything.
-#define SS_WAIT_UNTIL(s, ms, cond) \
+#define PE_WAIT_UNTIL(s, ms, cond) \
     do { if (!(cond)) { (s).line_ = __LINE__; (s).poll_((uint32_t)(ms)); return; case __LINE__: \
          if (!(cond) && !(s).pollExpired_()) return; } (s).pollEnd_(cond); } while (0)
 #endif
 
-typedef void (*SSDiagFn)(uint8_t code, SignalId id, uint8_t detail);
-typedef const char* (*SSNameFn)(SignalId id);          // optional, for printing only
+typedef void (*PEDiagFn)(uint8_t code, SignalId id, uint8_t detail);
+typedef const char* (*PENameFn)(SignalId id);          // optional, for printing only
 // Same, returning F("...") text: on AVR the names then stay in flash, not RAM.
-typedef const __FlashStringHelper* (*SSFlashNameFn)(SignalId id);
-typedef bool (*SSBeforeHook)(SignalId id, Arg& arg);   // return false to block
-typedef void (*SSAfterHook)(SignalId id, Arg arg);
+typedef const __FlashStringHelper* (*PEFlashNameFn)(SignalId id);
+typedef bool (*PEBeforeHook)(SignalId id, Arg& arg);   // return false to block
+typedef void (*PEAfterHook)(SignalId id, Arg arg);
 
-class SignalSlot {
+class PulseEvents {
 public:
     // Every member starts at zero (see the data section), and the constructor is
-    // constexpr, so a global SignalSlot is ready before any code runs. A global
+    // constexpr, so a global PulseEvents is ready before any code runs. A global
     // object in another file may connect to it from its own constructor, and
     // nothing clears that connection afterwards.
-    constexpr SignalSlot() {}
+    constexpr PulseEvents() {}
 
     // begin() exists for API familiarity (no hardware to init). reset() clears everything;
     // called from inside a slot, it waits until the current event has finished.
@@ -283,24 +283,24 @@ public:
     // -----------------------------------------------------------
     // Higher priority runs first; equal priority runs in connect order.
     // Safe to call from inside a slot (the new slot first runs on the next event).
-    // Each returns a handle for disconnectSlot(), or SS_NO_SLOT (0) if the slot
-    // could not be added, so `if (ss.connect(...))` still works as a success test.
-    SlotHandle connect(SignalRef id, void (*fn)(),    uint8_t prio = SS_DEFAULT_PRIORITY);
-    SlotHandle connect(SignalRef id, void (*fn)(Arg), uint8_t prio = SS_DEFAULT_PRIORITY);
-    SlotHandle connectCtx(SignalRef id, void (*fn)(void* ctx, Arg), void* ctx, uint8_t prio = SS_DEFAULT_PRIORITY);
-    SlotHandle connectString(SignalRef id, void (*fn)(const char*), uint8_t prio = SS_DEFAULT_PRIORITY);
+    // Each returns a handle for disconnectSlot(), or PE_NO_SLOT (0) if the slot
+    // could not be added, so `if (events.connect(...))` still works as a success test.
+    SlotHandle connect(SignalRef id, void (*fn)(),    uint8_t prio = PE_DEFAULT_PRIORITY);
+    SlotHandle connect(SignalRef id, void (*fn)(Arg), uint8_t prio = PE_DEFAULT_PRIORITY);
+    SlotHandle connectCtx(SignalRef id, void (*fn)(void* ctx, Arg), void* ctx, uint8_t prio = PE_DEFAULT_PRIORITY);
+    SlotHandle connectString(SignalRef id, void (*fn)(const char*), uint8_t prio = PE_DEFAULT_PRIORITY);
 
     // Runs the first time the signal fires, then disconnects itself.
-    SlotHandle connectOnce(SignalRef id, void (*fn)(),    uint8_t prio = SS_DEFAULT_PRIORITY);
-    SlotHandle connectOnce(SignalRef id, void (*fn)(Arg), uint8_t prio = SS_DEFAULT_PRIORITY);
+    SlotHandle connectOnce(SignalRef id, void (*fn)(),    uint8_t prio = PE_DEFAULT_PRIORITY);
+    SlotHandle connectOnce(SignalRef id, void (*fn)(Arg), uint8_t prio = PE_DEFAULT_PRIORITY);
 
     // Wildcard: runs for EVERY fired signal and is told which one.
-    SlotHandle connectAll(void (*fn)(void* ctx, SignalId id, Arg), void* ctx = nullptr, uint8_t prio = SS_DEFAULT_PRIORITY);
+    SlotHandle connectAll(void (*fn)(void* ctx, SignalId id, Arg), void* ctx = nullptr, uint8_t prio = PE_DEFAULT_PRIORITY);
 
     // Member-function slots, no heap, no std::function:
-    //   ss.connectMethod<Pump, &Pump::onStart>(SIG_START, &pump);
+    //   events.connectMethod<Pump, &Pump::onStart>(SIG_START, &pump);
     template <class T, void (T::*M)(Arg)>
-    SlotHandle connectMethod(SignalRef id, T* obj, uint8_t prio = SS_DEFAULT_PRIORITY) {
+    SlotHandle connectMethod(SignalRef id, T* obj, uint8_t prio = PE_DEFAULT_PRIORITY) {
         return connectCtx(id, &methodTrampoline<T, M>, static_cast<void*>(obj), prio);
     }
 
@@ -327,9 +327,9 @@ public:
     void setLatestOnly(SignalRef id, bool on = true);
     bool isLatestOnly(SignalRef id) const;
 
-#if SS_ENABLE_URGENT
+#if PE_ENABLE_URGENT
     // Urgent signals, such as an emergency stop or a fault, have their own queue
-    // with SS_URGENT_QUEUE_SIZE places. update() empties it before it takes the
+    // with PE_URGENT_QUEUE_SIZE places. update() empties it before it takes the
     // next normal event, so an urgent event waits at most for the slot that is
     // running, and a full normal queue cannot keep it out. It applies however the
     // signal is emitted: emit(), emitFromISR(), timers, chains and inputs.
@@ -345,18 +345,18 @@ public:
     bool emit(SignalRef id, Arg arg = Arg());               // queued. main context.
     bool emitFromISR(SignalRef id, Arg arg = Arg());        // queued. safe inside an ISR.
     bool emitNow(SignalRef id, Arg arg = Arg()) {          // synchronous. main context only.
-        SSSettingsCheck::check();                          // see the end of SignalSlotConfig.h
+        PESettingsCheck::check();                          // see the end of PulseEventsConfig.h
         return runEmitNow(id, arg);
     }
-                                                           // false if nested deeper than SS_MAX_NESTING.
+                                                           // false if nested deeper than PE_MAX_NESTING.
 
     // Run from loop(): services scheduler/debounce/playback/watchdogs, then
-    // dispatches up to SS_MAX_EVENTS_PER_UPDATE queued events.
-    void update() { SSSettingsCheck::check(); runUpdate(); }   // check: see SignalSlotConfig.h
+    // dispatches up to PE_MAX_EVENTS_PER_UPDATE queued events.
+    void update() { PESettingsCheck::check(); runUpdate(); }   // check: see PulseEventsConfig.h
 
     // How long until update() next has timed work: a scheduled emit, a debounced
     // event, a playback step or a watchdog deadline. 0 means call update() now
-    // (events are queued or something is already due); SS_NO_DEADLINE means
+    // (events are queued or something is already due); PE_NO_DEADLINE means
     // nothing timed is pending. Lets a sketch sleep between updates. An interrupt
     // that emits can still wake the board earlier, so call update() after waking.
     uint32_t msUntilNext() const;
@@ -364,7 +364,7 @@ public:
     // -----------------------------------------------------------
     // Rules
     // -----------------------------------------------------------
-#if SS_ENABLE_CONSTRAINTS
+#if PE_ENABLE_CONSTRAINTS
     // Throttle: signal may fire at most once per minIntervalMs. First emit after
     // boot always passes. Extra events are dropped (counted in getBlockedCount).
     void setThrottle(SignalRef id, uint16_t minIntervalMs);
@@ -374,13 +374,13 @@ public:
     uint8_t getBlockedCount(SignalRef id) const;
 #endif
 
-#if SS_ENABLE_DEBOUNCING
+#if PE_ENABLE_DEBOUNCING
     // True (trailing-edge) debounce: fires once, quietMs after the LAST emit of
     // a burst, carrying the last payload. quietMs = 0 disables it.
     bool setDebounce(SignalRef id, uint16_t quietMs);
 #endif
 
-#if SS_ENABLE_DEPENDENCIES
+#if PE_ENABLE_DEPENDENCIES
     // "id may only fire after prereq has fired".
     //   timeoutMs : prerequisite expires this long after it fired (0 = never)
     //   consume   : the prerequisite is used up each time `id` fires
@@ -394,9 +394,9 @@ public:
     bool areDependenciesMet(SignalRef id);
 #endif
 
-#if SS_ENABLE_SCHEDULING
+#if PE_ENABLE_SCHEDULING
     // Emit `id` after delayMs, then (with repeat) every intervalMs. Both <= ~24 days.
-    // Returns a handle or SS_INVALID_HANDLE. Finished one-shot entries are recycled.
+    // Returns a handle or PE_INVALID_HANDLE. Finished one-shot entries are recycled.
     SchedHandle schedule(SignalRef id, uint32_t delayMs, Arg arg = Arg(), bool repeat = false, uint32_t intervalMs = 0);
     bool cancel(SchedHandle h);
     uint8_t cancelAll(SignalRef id);                        // returns how many were cancelled
@@ -409,25 +409,25 @@ public:
     // With a timer's handle: restart() waits the whole time again from now (the
     // delay of a one-shot timer, the interval of a repeating one); setPeriod()
     // sets a new delay or interval and restarts with it; remaining() tells how
-    // long until it fires next, or SS_NEVER if it is not running. A timer that
+    // long until it fires next, or PE_NEVER if it is not running. A timer that
     // has fired its last time is finished, and its handle no longer works.
     bool        restart(SchedHandle h);
     bool        setPeriod(SchedHandle h, uint32_t ms);
     uint32_t    remaining(SchedHandle h) const;
 #endif
 
-#if SS_ENABLE_SEQUENCES
-    // Run a sequence (see SSSequence above) from its first step. It runs until its
+#if PE_ENABLE_SEQUENCES
+    // Run a sequence (see PESequence above) from its first step. It runs until its
     // first wait right away; signals and update() carry it on from there. A
     // sequence that is already running starts again from the top. Each sequence
-    // takes one of SS_MAX_SEQUENCES places the first time it starts. False if
+    // takes one of PE_MAX_SEQUENCES places the first time it starts. False if
     // there is no place left, or if called from inside the sequence itself.
-    bool startSequence(SSSequence& seq);
-    void stopSequence(SSSequence& seq);
+    bool startSequence(PESequence& seq);
+    void stopSequence(PESequence& seq);
 #endif
 
-#if SS_ENABLE_LAST_FIRED
-    // How long ago `id` last fired, in ms (up to about 49 days), or SS_NEVER if it
+#if PE_ENABLE_LAST_FIRED
+    // How long ago `id` last fired, in ms (up to about 49 days), or PE_NEVER if it
     // has not fired since start or reset().
     uint32_t msSince(SignalRef id) const;
     // The value `id` last fired with; Arg() (zero) if it has not fired.
@@ -440,12 +440,12 @@ public:
     bool isChangesOnly(SignalRef id) const;
 #endif
 
-#if SS_ENABLE_CHAINS
+#if PE_ENABLE_CHAINS
     // When `trigger` fires, emit each of sigs[] (after delaysMs[i]; 0 = immediately queued).
     bool addChain(SignalRef trigger, const SignalId* sigs, const uint16_t* delaysMs, uint8_t count);
 #endif
 
-#if SS_ENABLE_RECORDING
+#if PE_ENABLE_RECORDING
     void    startRecording();
     void    stopRecording();
     void    clearRecording();
@@ -464,7 +464,7 @@ public:
     bool    isPlaying() const { return playing; }
 #endif
 
-#if SS_ENABLE_WATCHDOGS
+#if PE_ENABLE_WATCHDOGS
     // Watchdog: after `trigger` fires, `expected` must fire within timeoutMs, or
     // `fault` is emitted once, carrying the expected signal's id (Arg::Uint) so one
     // fault slot can serve several watchdogs. With trigger == expected it is a
@@ -477,10 +477,33 @@ public:
     bool isWatchdogArmed(SignalRef expected) const;
 #endif
 
-#if SS_ENABLE_INPUTS
+#if PE_ENABLE_PLC_TIMERS
+    // PLC timers, the TON, TOF and TP of IEC 61131-3. Each follows an input that
+    // is on or off and switches an output: outOn fires when the output turns on,
+    // and outOff, if given, when it turns off.
+    //   onDelay:  the output turns on once the input has stayed on for ms, and
+    //             off as soon as the input goes off ("open for 10 s").
+    //   offDelay: the output turns on as soon as the input goes on, and off once
+    //             the input has stayed off for ms ("run on for 30 s after").
+    //   pulse:    the output turns on when the input goes on, and off ms later,
+    //             whatever the input does meanwhile. Another pulse needs the
+    //             input to go off and on again.
+    // Each event of `input` sets the input from its value: non-zero is on, as
+    // watchPin() sends HIGH. For any other input, such as a pin that is on when
+    // LOW, or the two signals of watchAnalog(), pass PE_NONE as input and set it
+    // from a slot of your own with setPlcInput(). Inputs and outputs start off.
+    // A timer is known by its outOn signal. ms is 1 ms to about 24 days.
+    bool onDelay(SignalRef input, uint32_t ms, SignalRef outOn, SignalRef outOff = PE_NONE);
+    bool offDelay(SignalRef input, uint32_t ms, SignalRef outOn, SignalRef outOff = PE_NONE);
+    bool pulse(SignalRef input, uint32_t ms, SignalRef outOn, SignalRef outOff = PE_NONE);
+    void setPlcInput(SignalRef outOn, bool on);   // set the input of the timer with this outOn
+    bool isPlcOn(SignalRef outOn) const;          // is that timer's output on
+#endif
+
+#if PE_ENABLE_INPUTS
     // Pins and keys are read in update(), so call it every few milliseconds for
-    // these to work. Pins, buttons, analog pins and encoders share SS_MAX_INPUTS
-    // places; keys have SS_MAX_KEYS.
+    // these to work. Pins, buttons, analog pins and encoders share PE_MAX_INPUTS
+    // places; keys have PE_MAX_KEYS.
     //
     // watchPin: emits `sig` with Arg::Int(HIGH or LOW) each time the pin changes
     // level and then stays there for the debounce time. Set the pin's mode yourself.
@@ -490,9 +513,9 @@ public:
     // button is still held after the long-press time, and the release after it is
     // not a click. With onDoubleClick set, a click waits the double-click time after
     // release to be sure no second press follows, and two quick presses give one
-    // onDoubleClick and no click. Pass SS_NONE for any you do not need. Each event
+    // onDoubleClick and no click. Pass PE_NONE for any you do not need. Each event
     // carries the pin number (Arg::Uint), so one slot can serve several buttons.
-    bool addButton(uint8_t pin, SignalRef onClick, SignalRef onLongPress = SS_NONE, SignalRef onDoubleClick = SS_NONE);
+    bool addButton(uint8_t pin, SignalRef onClick, SignalRef onLongPress = PE_NONE, SignalRef onDoubleClick = PE_NONE);
     // Times used by every input. Defaults: 30 ms debounce, 800 ms long press,
     // 300 ms double click.
     void setButtonTiming(uint16_t debounceMs, uint16_t longPressMs, uint16_t doubleClickMs);
@@ -517,7 +540,7 @@ public:
     // The pins are read in update(), so a loop() that blocks misses fast turns.
     bool addEncoder(uint8_t pinA, uint8_t pinB, SignalRef sig, uint8_t stepsPerClick = 4);
 
-    // Analog pins are read every SS_INPUT_POLL_MS (10 ms), and each reading counts
+    // Analog pins are read every PE_INPUT_POLL_MS (10 ms), and each reading counts
     // for 1/8 of an average, so a single noisy reading moves it only a little.
     // Events carry the average reading (Arg::Uint).
     //
@@ -526,7 +549,7 @@ public:
     // reading has crossed the other level, so a reading that wobbles around one
     // level does not fire over and over. If the reading is already above highLevel
     // (or below lowLevel) when watching starts, that event fires at the first
-    // reading. Pass SS_NONE for a signal you do not need; lowLevel must not be
+    // reading. Pass PE_NONE for a signal you do not need; lowLevel must not be
     // above highLevel.
     bool watchAnalog(uint8_t pin, SignalRef onHigh, uint16_t highLevel, SignalRef onLow, uint16_t lowLevel);
     // trackAnalog: `sig` fires with the first reading, then each time the reading
@@ -549,7 +572,23 @@ public:
     void setAnalogReader(int (*read)(uint8_t pin)) { analogReader = read; }
 #endif
 
-#if SS_ENABLE_COMMANDS
+#if PE_ENABLE_KEYPADS
+    // addKeypad: a keypad of rows and columns, such as the 4x4 and 3x4 membrane
+    // keypads, scanned every 5 ms in update(). onPress fires when a key is
+    // pressed and onRelease, if given, when it is let go, each carrying the
+    // key's character (Arg::Int) from keyMap, which lists them row by row:
+    // "123A456B789C*0#D" for a 4x4. A key typed with onKey() carries its
+    // character the same way, so one slot can serve both.
+    // rowPins and colPins are arrays that must stay, such as globals. The rows
+    // are inputs with the pull-up on, read like any input (also through
+    // setPinReader()); the columns are driven LOW one at a time and must be the
+    // board's own pins. Up to 32 keys. Keys pressed together are each reported.
+    // Keys use the button debounce time (setButtonTiming, 30 ms by default).
+    bool addKeypad(const uint8_t* rowPins, uint8_t rows, const uint8_t* colPins, uint8_t cols,
+                   const char* keyMap, SignalRef onPress, SignalRef onRelease = PE_NONE);
+#endif
+
+#if PE_ENABLE_COMMANDS
     // onCommand: a line typed into `from` (normally Serial) that starts with
     // `name` emits `sig` at once (emitNow), carrying the rest of the line as text
     // (Arg::Str): "move 10 -2.5" gives "10 -2.5". Connect a slot that takes text
@@ -574,12 +613,12 @@ public:
     static bool    argWord(const char* args, uint8_t index, char* out, uint8_t size);
 #endif
 
-#if SS_ENABLE_PERFORMANCE
+#if PE_ENABLE_PERFORMANCE
     void enablePerformanceMonitoring(bool enable) { perfEnabled = enable; }
     bool getStats(SignalRef id, uint16_t& fireCount, uint32_t& avgMicros) const;
 #endif
 
-#if SS_ENABLE_SLOW_WATCH
+#if PE_ENABLE_SLOW_WATCH
     // Report (via diagnostics) any slot that takes longer than thresholdMs.
     // NOTE: this DETECTS slow slots after they return; it cannot interrupt one.
     void setSlowSlotThreshold(uint16_t thresholdMs) { slowThreshold = thresholdMs; slowSet = true; }
@@ -587,32 +626,32 @@ public:
     void getLastSlowSlot(SignalId& id, uint32_t& durationMs) const { id = slowSig; durationMs = slowMs; }
 #endif
 
-#if SS_ENABLE_HOOKS
+#if PE_ENABLE_HOOKS
     // Before-hook runs once per emitted event (before debounce/rules); it may
     // change the payload or block the event. After-hook runs after a fire.
-    void setBeforeHook(SSBeforeHook h) { beforeHook = h; }
-    void setAfterHook(SSAfterHook h)   { afterHook = h; }
+    void setBeforeHook(PEBeforeHook h) { beforeHook = h; }
+    void setAfterHook(PEAfterHook h)   { afterHook = h; }
 #endif
 
     // -----------------------------------------------------------
     // Diagnostics / info
     // -----------------------------------------------------------
-#if SS_ENABLE_TRACE
+#if PE_ENABLE_TRACE
     // Prints a line for every event as it happens: the time, the signal (its name
     // if setNameResolver() gives one), its value as a whole number, and the rule
     // that stopped it, if one did:
     //   1200 ms  BUTTON (2)
     //   1250 ms  REPORT (0)  blocked: throttle
     // traceOff() stops it. Its printing code is only linked in if traceTo() is called.
-    void traceTo(Print& out) { traceOut = &out; traceFn = &SignalSlot::traceLine; }
+    void traceTo(Print& out) { traceOut = &out; traceFn = &PulseEvents::traceLine; }
     void traceOff()          { traceFn = nullptr; }
 #endif
-    void setDiagnosticsCallback(SSDiagFn fn) { diagFn = fn; }
+    void setDiagnosticsCallback(PEDiagFn fn) { diagFn = fn; }
     // Names for printSystemState(). Return nullptr for a signal without a name.
-    void setNameResolver(SSNameFn fn)        { nameFn = fn; flashNameFn = nullptr; }
-    void setNameResolver(SSFlashNameFn fn)   { flashNameFn = fn; nameFn = nullptr; }
+    void setNameResolver(PENameFn fn)        { nameFn = fn; flashNameFn = nullptr; }
+    void setNameResolver(PEFlashNameFn fn)   { flashNameFn = fn; nameFn = nullptr; }
 
-#if SS_ENABLE_URGENT
+#if PE_ENABLE_URGENT
     uint8_t  queuedEvents() const { return (uint8_t)(qCount + uCount); }   // normal and urgent
 #else
     uint8_t  queuedEvents() const { return qCount; }
@@ -622,12 +661,12 @@ public:
     static uint32_t getFreeRAM();                          // 0 if the platform can't tell
 
     // Peaks: the most that was in use at the same time since start (or since
-    // resetPeaks()). Compare them with SS_QUEUE_SIZE, SS_MAX_SLOTS and
-    // SS_MAX_SCHEDULED to size those settings. Rules, dependencies and chains are
+    // resetPeaks()). Compare them with PE_QUEUE_SIZE, PE_MAX_SLOTS and
+    // PE_MAX_SCHEDULED to size those settings. Rules, dependencies and chains are
     // never freed, so their current counts (printSystemState) are their peaks.
     uint8_t  peakQueued() const    { return qPeak; }   // normal queue
     uint8_t  peakSlots() const     { return slotPeak; }
-#if SS_ENABLE_SCHEDULING
+#if PE_ENABLE_SCHEDULING
     uint8_t  peakScheduled() const { return schedPeak; }
 #endif
     void     resetPeaks();                                 // start again from what is in use now
@@ -648,52 +687,52 @@ private:
         SignalId sig;
         uint8_t  kind;
         uint8_t  uid;                     // what the SlotHandle refers to (slots move)
-#if SS_ENABLE_PRIORITIES
+#if PE_ENABLE_PRIORITIES
         uint8_t  prio;
 #endif
     };
 
     struct Event { Arg arg; SignalId id; uint8_t depth; };
 
-#if SS_ENABLE_CONSTRAINTS || SS_ENABLE_PERFORMANCE
+#if PE_ENABLE_CONSTRAINTS || PE_ENABLE_PERFORMANCE
     struct Meta {
         uint8_t  blocked;
-#if SS_ENABLE_CONSTRAINTS && !SS_ENABLE_LAST_FIRED   // with it, lastAt[] and firedBits[] serve
+#if PE_ENABLE_CONSTRAINTS && !PE_ENABLE_LAST_FIRED   // with it, lastAt[] and firedBits[] serve
         uint8_t  fired;                   // has fired at least once (throttle start condition)
         uint32_t lastFire;
 #endif
-#if SS_ENABLE_CONSTRAINTS
+#if PE_ENABLE_CONSTRAINTS
         uint16_t minInterval;
         bool   (*cond)();
 #endif
-#if SS_ENABLE_PERFORMANCE
+#if PE_ENABLE_PERFORMANCE
         uint16_t count;
         uint32_t totalUs;
 #endif
     };
 #endif
 
-#if SS_ENABLE_SCHEDULING
+#if PE_ENABLE_SCHEDULING
     // interval: the repeat interval, or for a one-shot timer its delay (restart() uses it).
     // left: firings left for repeat(); 0 = no limit.
     struct Sched { uint32_t due; uint32_t interval; Arg arg; SignalId sig; uint8_t flags; uint16_t gen; uint16_t left; };
     enum { SCHED_ACTIVE = 1, SCHED_REPEAT = 2 };
 #endif
-#if SS_ENABLE_DEBOUNCING
+#if PE_ENABLE_DEBOUNCING
     struct Debounce { uint32_t due; Arg arg; uint16_t quietMs; SignalId sig; uint8_t pending; };
 #endif
-#if SS_ENABLE_DEPENDENCIES
+#if PE_ENABLE_DEPENDENCIES
     enum { DEP_EVENT = 0, DEP_STATE, DEP_HYBRID };
     enum { DEP_MET = 1, DEP_CONSUME = 2 };
     struct Dep { uint32_t metAt; uint32_t timeout; bool (*cond)(); SignalId sig; SignalId prereq; uint8_t type; uint8_t flags; };
 #endif
-#if SS_ENABLE_CHAINS
-    struct Chain { SignalId trigger; uint8_t count; SignalId sigs[SS_MAX_CHAIN_LEN]; uint16_t delays[SS_MAX_CHAIN_LEN]; };
+#if PE_ENABLE_CHAINS
+    struct Chain { SignalId trigger; uint8_t count; SignalId sigs[PE_MAX_CHAIN_LEN]; uint16_t delays[PE_MAX_CHAIN_LEN]; };
 #endif
-#if SS_ENABLE_RECORDING
+#if PE_ENABLE_RECORDING
     struct Rec { uint32_t t; Arg arg; SignalId sig; };
 #endif
-#if SS_ENABLE_INPUTS
+#if PE_ENABLE_INPUTS
     enum { IN_PIN = 0, IN_BUTTON, IN_REPEAT, IN_THRESHOLD, IN_TRACK, IN_ENCODER };     // Input::kind
     // Input::flags. Pins and buttons use the first six; analog inputs use their own
     // three in the same bits.
@@ -710,56 +749,70 @@ private:
     struct Input { union { PinIn dig; AnalogIn ana; EncoderIn enc; }; uint8_t pin; uint8_t kind; uint8_t flags; SignalId a, b, c; };
     struct Key   { char key; SignalId sig; };
 #endif
-#if SS_ENABLE_WATCHDOGS
+#if PE_ENABLE_WATCHDOGS
     struct Watchdog { uint32_t deadline; uint32_t timeout; SignalId trigger; SignalId expected; SignalId fault; uint8_t armed; };
+#endif
+#if PE_ENABLE_PLC_TIMERS
+    // kind: PLC_ON_DELAY, PLC_OFF_DELAY or PLC_PULSE. flags: P_IN the input is
+    // on, P_Q the output is on, P_SENT the output last emitted (a full queue can
+    // hold it back), P_RUN timing until `due`.
+    enum { PLC_ON_DELAY = 0, PLC_OFF_DELAY, PLC_PULSE };
+    enum { P_IN = 1, P_Q = 2, P_SENT = 4, P_RUN = 8 };
+    struct PlcTimer { uint32_t due; uint32_t ms; SignalId input; SignalId outOn; SignalId outOff; uint8_t kind; uint8_t flags; };
+#endif
+#if PE_ENABLE_KEYPADS
+    // raw: the keys down at the last scan, stable: the keys reported down;
+    // changedAt: when raw last changed (low 16 bits of millis)
+    struct Keypad { const uint8_t* rowPins; const uint8_t* colPins; const char* keys; uint32_t raw; uint32_t stable;
+                    uint16_t changedAt; uint8_t rows; uint8_t cols; SignalId press; SignalId release; };
 #endif
 
     template <class T, void (T::*M)(Arg)>
     static void methodTrampoline(void* c, Arg a) { (static_cast<T*>(c)->*M)(a); }
 
     // ---- data ----
-    Slot     slots[SS_MAX_SLOTS] {};
+    Slot     slots[PE_MAX_SLOTS] {};
     uint8_t  slotCount {};
     bool     slotsDirty {};                  // tombstones / unsorted appends pending
     uint8_t  dispatchLevel {};
     uint8_t  curDepth {};
     bool     resetPending {};                // reset() was called from inside a slot
     uint8_t  lastUid {};                     // last slot handle handed out
-    uint8_t  muteBits[(SS_MAX_SIGNALS + 7) / 8] {};
-    uint8_t  latestBits[(SS_MAX_SIGNALS + 7) / 8] {};
-#if SS_ENABLE_URGENT
-    uint8_t  urgentBits[(SS_MAX_SIGNALS + 7) / 8] {};
-    Event    urgentQ[SS_URGENT_QUEUE_SIZE] {};
+    uint8_t  muteBits[(PE_MAX_SIGNALS + 7) / 8] {};
+    uint8_t  latestBits[(PE_MAX_SIGNALS + 7) / 8] {};
+#if PE_ENABLE_URGENT
+    uint8_t  urgentBits[(PE_MAX_SIGNALS + 7) / 8] {};
+    Event    urgentQ[PE_URGENT_QUEUE_SIZE] {};
     uint8_t  uHead {}, uTail {}, uCount {}, uPeak {};
 #endif
 
-    Event    queue[SS_QUEUE_SIZE] {};
+    Event    queue[PE_QUEUE_SIZE] {};
     uint8_t  qHead {}, qTail {}, qCount {};
     uint16_t dropped {};
     uint8_t  qPeak {};                       // most events queued at once
     uint8_t  slotPeak {};                    // most slots in use at once
 
-#if SS_ENABLE_CONSTRAINTS || SS_ENABLE_PERFORMANCE
-    Meta     meta[SS_MAX_SIGNALS] {};
+#if PE_ENABLE_CONSTRAINTS || PE_ENABLE_PERFORMANCE
+    Meta     meta[PE_MAX_SIGNALS] {};
 #endif
-#if SS_ENABLE_SCHEDULING
-    Sched    sched[SS_MAX_SCHEDULED] {};
+#if PE_ENABLE_SCHEDULING
+    Sched    sched[PE_MAX_SCHEDULED] {};
     uint8_t  schedPeak {};                   // most schedules active at once
 #endif
-#if SS_ENABLE_DEBOUNCING
-    Debounce deb[SS_MAX_DEBOUNCE] {};
+#if PE_ENABLE_DEBOUNCING
+    Debounce deb[PE_MAX_DEBOUNCE] {};
     uint8_t  debCount {};
 #endif
-#if SS_ENABLE_DEPENDENCIES
-    Dep      deps[SS_MAX_DEPENDENCIES] {};
+#if PE_ENABLE_DEPENDENCIES
+    Dep      deps[PE_MAX_DEPENDENCIES] {};
     uint8_t  depCount {};
 #endif
-#if SS_ENABLE_CHAINS
-    Chain    chains[SS_MAX_CHAINS] {};
+#if PE_ENABLE_CHAINS
+    Chain    chains[PE_MAX_CHAINS] {};
     uint8_t  chainCount {};
 #endif
-#if SS_ENABLE_RECORDING
-    Rec      rec[SS_MAX_RECORDING] {};
+#if PE_ENABLE_RECORDING
+    Rec      rec[PE_MAX_RECORDING] {};
     uint8_t  recCount {};
     bool     recording {};
     bool     playing {};
@@ -768,78 +821,88 @@ private:
     uint32_t playStart {};
     uint16_t playSpeedX256 {};              // 256 = normal speed
 #endif
-#if SS_ENABLE_WATCHDOGS
-    Watchdog dogs[SS_MAX_WATCHDOGS] {};
+#if PE_ENABLE_WATCHDOGS
+    Watchdog dogs[PE_MAX_WATCHDOGS] {};
     uint8_t  dogCount {};
 #endif
-#if SS_ENABLE_INPUTS
-    Input    inputs[SS_MAX_INPUTS] {};
+#if PE_ENABLE_PLC_TIMERS
+    PlcTimer plc[PE_MAX_PLC_TIMERS] {};
+    uint8_t  plcCount {};
+#endif
+#if PE_ENABLE_KEYPADS
+    Keypad   keypads[PE_MAX_KEYPADS] {};
+    uint8_t  keypadCount {};
+    uint16_t keypadAt {};                  // when the keypads were last scanned (low 16 bits of millis)
+    void   (*keypadPoll)(PulseEvents&, uint32_t) = nullptr;   // set by the first addKeypad()
+#endif
+#if PE_ENABLE_INPUTS
+    Input    inputs[PE_MAX_INPUTS] {};
     uint8_t  inputCount {};
     uint16_t debounceMs {}, longPressMs {}, doubleClickMs {}, repeatFirstMs {}, repeatEveryMs {};
     bool     timingSet {};                 // false: defaults are filled in when first needed
     uint16_t analogAt {};                  // when the analog pins were last read (low 16 bits of millis)
-    Key      keys[SS_MAX_KEYS] {};
+    Key      keys[PE_MAX_KEYS] {};
     uint8_t  keyCount {};
     Stream*  keyIn {};
     // Set when the first input of each kind is added. update() calls the input
     // code only through these, so a sketch does not link the code for kinds of
     // input it never adds.
-    void   (*inputPoll)(SignalSlot&, uint32_t) = nullptr;     // pins and buttons
-    void   (*analogPoll)(SignalSlot&, uint32_t) = nullptr;
-    void   (*encoderPoll)(SignalSlot&, uint32_t) = nullptr;
-    void   (*keyPoll)(SignalSlot&, uint32_t) = nullptr;
+    void   (*inputPoll)(PulseEvents&, uint32_t) = nullptr;     // pins and buttons
+    void   (*analogPoll)(PulseEvents&, uint32_t) = nullptr;
+    void   (*encoderPoll)(PulseEvents&, uint32_t) = nullptr;
+    void   (*keyPoll)(PulseEvents&, uint32_t) = nullptr;
     int    (*pinReader)(uint8_t) = nullptr;      // setPinReader(); nullptr = digitalRead()
     int    (*analogReader)(uint8_t) = nullptr;   // setAnalogReader(); nullptr = analogRead()
 #endif
-#if SS_ENABLE_SEQUENCES
-    SSSequence* seqs[SS_MAX_SEQUENCES] {};
+#if PE_ENABLE_SEQUENCES
+    PESequence* seqs[PE_MAX_SEQUENCES] {};
     uint8_t  seqCount {};
     // Set by the first startSequence(), so sketches without sequences do not link their code.
-    void   (*seqResume)(SignalSlot&, SignalId, const Arg&) = nullptr;
-    void   (*seqService)(SignalSlot&, uint32_t) = nullptr;
+    void   (*seqResume)(PulseEvents&, SignalId, const Arg&) = nullptr;
+    void   (*seqService)(PulseEvents&, uint32_t) = nullptr;
 #endif
-#if SS_ENABLE_COMMANDS
+#if PE_ENABLE_COMMANDS
     struct Command { const char* name; const char* help; SignalId sig; uint8_t flash; };
-    Command  cmds[SS_MAX_COMMANDS] {};
+    Command  cmds[PE_MAX_COMMANDS] {};
     uint8_t  cmdCount {};
-    char     cmdLine[SS_COMMAND_LINE] {};
+    char     cmdLine[PE_COMMAND_LINE] {};
     uint8_t  cmdLen {};
     bool     cmdOverflow {};
     bool     cmdUnknownSet {};
     SignalId cmdUnknown {};
-    void   (*cmdFeed)(SignalSlot&, char) = nullptr;   // set by onCommand()
+    void   (*cmdFeed)(PulseEvents&, char) = nullptr;   // set by onCommand()
 #endif
-#if SS_ENABLE_LAST_FIRED
-    uint32_t lastAt[SS_MAX_SIGNALS] {};
-    Arg      lastVal[SS_MAX_SIGNALS] {};
-    uint8_t  firedBits[(SS_MAX_SIGNALS + 7) / 8] {};
-    uint8_t  changesBits[(SS_MAX_SIGNALS + 7) / 8] {};
+#if PE_ENABLE_LAST_FIRED
+    uint32_t lastAt[PE_MAX_SIGNALS] {};
+    Arg      lastVal[PE_MAX_SIGNALS] {};
+    uint8_t  firedBits[(PE_MAX_SIGNALS + 7) / 8] {};
+    uint8_t  changesBits[(PE_MAX_SIGNALS + 7) / 8] {};
 #endif
-#if SS_ENABLE_TRACE
+#if PE_ENABLE_TRACE
     Print*   traceOut {};
-    void   (*traceFn)(SignalSlot&, SignalId, const Arg&, uint8_t) = nullptr;
+    void   (*traceFn)(PulseEvents&, SignalId, const Arg&, uint8_t) = nullptr;
 #endif
-#if SS_ENABLE_PERFORMANCE
+#if PE_ENABLE_PERFORMANCE
     bool     perfEnabled {};
 #endif
-#if SS_ENABLE_SLOW_WATCH
+#if PE_ENABLE_SLOW_WATCH
     uint16_t slowThreshold {};
     bool     slowSet {};                   // false: use the 1000 ms default
     bool     slowDetected {};
     SignalId slowSig {};
     uint32_t slowMs {};
 #endif
-#if SS_ENABLE_HOOKS
-    SSBeforeHook beforeHook {};
-    SSAfterHook  afterHook {};
+#if PE_ENABLE_HOOKS
+    PEBeforeHook beforeHook {};
+    PEAfterHook  afterHook {};
 #endif
-    SSDiagFn diagFn {};
-    SSNameFn nameFn {};
-    SSFlashNameFn flashNameFn {};
+    PEDiagFn diagFn {};
+    PENameFn nameFn {};
+    PEFlashNameFn flashNameFn {};
 
     // ---- internals ----
     void init();
-#if SS_ENABLE_SLOW_WATCH
+#if PE_ENABLE_SLOW_WATCH
     uint16_t slowLimit() const { return slowSet ? slowThreshold : 1000; }   // 1000 ms until set
 #endif
     void runUpdate();
@@ -852,27 +915,27 @@ private:
     void fire(SignalId id, Arg arg, uint8_t depth, uint32_t now);
     void diag(uint8_t code, SignalId id, uint8_t detail);
     void printName(Print& out, SignalId id);
-#if SS_ENABLE_SCHEDULING
+#if PE_ENABLE_SCHEDULING
     void serviceScheduler(uint32_t now);
     uint8_t activeScheduled() const;
 #endif
-#if SS_ENABLE_DEBOUNCING
+#if PE_ENABLE_DEBOUNCING
     void serviceDebounce(uint32_t now);
     Debounce* findDebounce(SignalId id);
 #endif
-#if SS_ENABLE_DEPENDENCIES
+#if PE_ENABLE_DEPENDENCIES
     bool checkDependencies(SignalId id, uint32_t now);
     void onFiredDependencies(SignalId id, uint32_t now);
 #endif
-#if SS_ENABLE_CHAINS
+#if PE_ENABLE_CHAINS
     void triggerChains(SignalId id, uint8_t depth);
 #endif
-#if SS_ENABLE_RECORDING
+#if PE_ENABLE_RECORDING
     void recordEvent(SignalId id, const Arg& arg, uint32_t now);
     void servicePlayback(uint32_t now);
     uint32_t playbackTime(uint32_t recordedMs) const;
 #endif
-#if SS_ENABLE_INPUTS
+#if PE_ENABLE_INPUTS
     Input* newInput(uint8_t pin, uint8_t kind, SignalId forDiag);
     bool addPinInput(uint8_t pin, uint8_t kind, SignalId a, SignalId b, SignalId c);
     bool addAnalogInput(uint8_t pin, uint8_t kind, SignalId a, SignalId b, uint16_t high, uint16_t low);
@@ -883,40 +946,52 @@ private:
     void serviceAnalog(uint32_t now);
     void serviceEncoders(uint32_t now);
     void serviceKeys(uint32_t now);
-    static void pollInputs(SignalSlot& s, uint32_t now)   { s.serviceInputs(now); }
-    static void pollAnalog(SignalSlot& s, uint32_t now)   { s.serviceAnalog(now); }
-    static void pollEncoders(SignalSlot& s, uint32_t now) { s.serviceEncoders(now); }
-    static void pollKeys(SignalSlot& s, uint32_t now)     { s.serviceKeys(now); }
+    static void pollInputs(PulseEvents& s, uint32_t now)   { s.serviceInputs(now); }
+    static void pollAnalog(PulseEvents& s, uint32_t now)   { s.serviceAnalog(now); }
+    static void pollEncoders(PulseEvents& s, uint32_t now) { s.serviceEncoders(now); }
+    static void pollKeys(PulseEvents& s, uint32_t now)     { s.serviceKeys(now); }
     int  readPin(uint8_t pin) const    { return pinReader ? pinReader(pin) : digitalRead(pin); }
     int  readAnalog(uint8_t pin) const { return analogReader ? analogReader(pin) : (int)analogRead(pin); }
     void setPinMode(uint8_t pin, uint8_t mode) { if (!pinReader) pinMode(pin, mode); }
     uint8_t encoderPins(uint8_t a, uint8_t b) const;
 #endif
-#if SS_ENABLE_SEQUENCES
-    void runSequence(SSSequence& s);
+#if PE_ENABLE_SEQUENCES
+    void runSequence(PESequence& s);
     void resumeSequences(SignalId id, const Arg& arg);
     void serviceSequences(uint32_t now);
-    static void seqResumeHook(SignalSlot& s, SignalId id, const Arg& arg) { s.resumeSequences(id, arg); }
-    static void seqServiceHook(SignalSlot& s, uint32_t now) { s.serviceSequences(now); }
+    static void seqResumeHook(PulseEvents& s, SignalId id, const Arg& arg) { s.resumeSequences(id, arg); }
+    static void seqServiceHook(PulseEvents& s, uint32_t now) { s.serviceSequences(now); }
 #endif
-#if SS_ENABLE_COMMANDS
+#if PE_ENABLE_COMMANDS
     bool addCommand(Stream& from, const char* name, SignalRef sig, const char* help, bool flash);
     void feedCommand(char c);
     void runCommandLine();
-    static void cmdFeedHook(SignalSlot& s, char c) { s.feedCommand(c); }
+    static void cmdFeedHook(PulseEvents& s, char c) { s.feedCommand(c); }
 #endif
-#if SS_ENABLE_SCHEDULING
+#if PE_ENABLE_SCHEDULING
     Sched* findSched(SchedHandle h);
 #endif
-#if SS_ENABLE_TRACE
+#if PE_ENABLE_TRACE
     // why: 0 = fired, else the rule that stopped the event (TR_...)
     enum { TR_FIRED = 0, TR_MUTED, TR_HOOK, TR_DEBOUNCE, TR_CONDITION, TR_THROTTLE, TR_DEPENDENCY, TR_UNCHANGED };
-    static void traceLine(SignalSlot& s, SignalId id, const Arg& arg, uint8_t why);
+    static void traceLine(PulseEvents& s, SignalId id, const Arg& arg, uint8_t why);
 #endif
-#if SS_ENABLE_WATCHDOGS
+#if PE_ENABLE_WATCHDOGS
     void serviceWatchdogs(uint32_t now);
     void onFiredWatchdogs(SignalId id, uint32_t now);
 #endif
+#if PE_ENABLE_PLC_TIMERS
+    bool addPlc(uint8_t kind, SignalRef input, uint32_t ms, SignalRef outOn, SignalRef outOff);
+    void plcInput(PlcTimer& t, bool on, uint32_t now);
+    void plcSend(PlcTimer& t);
+    void servicePlc(uint32_t now);
+    void onFiredPlc(SignalId id, const Arg& arg, uint32_t now);
+#endif
+#if PE_ENABLE_KEYPADS
+    uint32_t scanKeypad(const Keypad& k);
+    void serviceKeypads(uint32_t now);
+    static void pollKeypads(PulseEvents& s, uint32_t now) { s.serviceKeypads(now); }
+#endif
 };
 
-#endif // SIGNALSLOT_H
+#endif // PULSEEVENTS_H

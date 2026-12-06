@@ -9,12 +9,12 @@
  *   ?  show how many events the rules have blocked so far.
  * No wiring needed.
  */
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 enum Sig : SignalId { SIG_REPORT, SIG_SAVE, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows: raise PE_MAX_SIGNALS (see Settings in the README)");
 
-SignalSlot ss;
+PulseEvents events;
 bool reportsOn = true;
 unsigned long saves = 0;
 
@@ -35,31 +35,31 @@ void save() {
 
 void setup() {
   Serial.begin(115200);
-  ss.connect(SIG_REPORT, report);
-  ss.connect(SIG_SAVE, save);
-  ss.setThrottle(SIG_REPORT, 2000);           // at most once every 2 s
-  ss.setCondition(SIG_REPORT, reportsAllowed);// only while reportsAllowed() is true
-  ss.setDebounce(SIG_SAVE, 1000);             // once, 1 s after the last request
+  events.connect(SIG_REPORT, report);
+  events.connect(SIG_SAVE, save);
+  events.setThrottle(SIG_REPORT, 2000);           // at most once every 2 s
+  events.setCondition(SIG_REPORT, reportsAllowed);// only while reportsAllowed() is true
+  events.setDebounce(SIG_SAVE, 1000);             // once, 1 s after the last request
   Serial.println(F("Type r, e, s or ?"));
 }
 
 void loop() {
   if (Serial.available()) {
     switch (Serial.read()) {
-      case 'r': ss.emit(SIG_REPORT); break;
+      case 'r': events.emit(SIG_REPORT); break;
       case 'e':
         reportsOn = !reportsOn;
         Serial.println(reportsOn ? F("Reports on") : F("Reports off"));
         break;
-      case 's': ss.emit(SIG_SAVE); Serial.println(F("save requested")); break;
+      case 's': events.emit(SIG_SAVE); Serial.println(F("save requested")); break;
       case '?':
         Serial.print(F("Blocked reports: "));
-        Serial.print(ss.getBlockedCount(SIG_REPORT));
+        Serial.print(events.getBlockedCount(SIG_REPORT));
         Serial.print(F("   merged saves: "));
-        Serial.println(ss.getBlockedCount(SIG_SAVE));
+        Serial.println(events.getBlockedCount(SIG_SAVE));
         break;
       default: break;
     }
   }
-  ss.update();
+  events.update();
 }

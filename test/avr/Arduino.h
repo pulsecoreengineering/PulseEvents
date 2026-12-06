@@ -29,5 +29,6 @@ extern HardwareSerial Serial;
 void pinMode(uint8_t, uint8_t); void digitalWrite(uint8_t, uint8_t);
 void attachInterrupt(uint8_t, void (*)(), int); void detachInterrupt(uint8_t);
 int digitalRead(uint8_t); int analogRead(uint8_t); void analogWrite(uint8_t, int); void delay(unsigned long); void yield(void);
+void delayMicroseconds(unsigned int);
 #define digitalPinToInterrupt(p) (p)
 long random(long, long);

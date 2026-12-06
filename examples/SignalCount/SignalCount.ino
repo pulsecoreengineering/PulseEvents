@@ -13,7 +13,7 @@
  *
  * Try it: add eight more signals above SIG_COUNT and compile for an Uno.
  */
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 // Every event the sketch knows about. SIG_COUNT must stay LAST: it is not an
 // event. The compiler numbers the names from 0, so SIG_COUNT gets the number
@@ -27,8 +27,8 @@ enum Sig : SignalId {
 
 // Stops the build if this board cannot hold that many signals
 // (8 on an Uno, 16 on a Mega, 32 on an ESP32 or STM32).
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS,
-              "more signals than this board allows: raise SS_MAX_SIGNALS in SignalSlotSettings.h");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS,
+              "more signals than this board allows: raise PE_MAX_SIGNALS in PulseEventsSettings.h");
 
 #ifdef LED_BUILTIN
 const uint8_t LED_PIN = LED_BUILTIN;
@@ -36,7 +36,7 @@ const uint8_t LED_PIN = LED_BUILTIN;
 const uint8_t LED_PIN = 13;              // no LED_BUILTIN on this board: use your LED's pin
 #endif
 
-SignalSlot ss;
+PulseEvents events;
 bool ledOn = false;
 unsigned long blinks = 0;
 
@@ -60,7 +60,7 @@ void onReset() {
 // number was too big: the mistake the static_assert above catches earlier.
 void onProblem(uint8_t code, SignalId id, uint8_t detail) {
   (void)detail;
-  Serial.print(F("SignalSlot problem "));
+  Serial.print(F("PulseEvents problem "));
   Serial.print(code);
   Serial.print(F(" on signal "));
   Serial.println(id);
@@ -69,22 +69,22 @@ void onProblem(uint8_t code, SignalId id, uint8_t detail) {
 void setup() {
   Serial.begin(115200);
   pinMode(LED_PIN, OUTPUT);
-  ss.setDiagnosticsCallback(onProblem);
+  events.setDiagnosticsCallback(onProblem);
 
-  ss.connect(SIG_BLINK, onBlink);
-  ss.connect(SIG_REPORT, onReport);
-  ss.connect(SIG_RESET, onReset);
+  events.connect(SIG_BLINK, onBlink);
+  events.connect(SIG_REPORT, onReport);
+  events.connect(SIG_RESET, onReset);
 
-  ss.every(500, SIG_BLINK);              // toggle the LED every 0.5 s
-  ss.every(2000, SIG_REPORT);            // print the count every 2 s
-  ss.onKey(Serial, 'r', SIG_RESET);      // type r and press Enter to reset the count
+  events.every(500, SIG_BLINK);              // toggle the LED every 0.5 s
+  events.every(2000, SIG_REPORT);            // print the count every 2 s
+  events.onKey(Serial, 'r', SIG_RESET);      // type r and press Enter to reset the count
 
   Serial.print(F("Signals used: "));
   Serial.print((int)SIG_COUNT);
   Serial.print(F(" of "));
-  Serial.println((int)SS_MAX_SIGNALS);
+  Serial.println((int)PE_MAX_SIGNALS);
 }
 
 void loop() {
-  ss.update();
+  events.update();
 }

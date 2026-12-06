@@ -1,15 +1,15 @@
 /*
- * Settings - print the settings SignalSlot is using on this board
+ * Settings - print the settings PulseEvents is using on this board
  *
  * Upload it and open the Serial Monitor at 115200 baud. It says whether your
- * settings file (SignalSlotSettings.h) was found, which preset is in use, and
+ * settings file (PulseEventsSettings.h) was found, which preset is in use, and
  * every size and feature. Type p and press Enter to print it all again.
  *
- * To change a setting, copy extras/SignalSlotSettings.h from the library into
- * your Arduino libraries folder, next to the SignalSlot folder, and edit it.
+ * To change a setting, copy extras/PulseEventsSettings.h from the library into
+ * your Arduino libraries folder, next to the PulseEvents folder, and edit it.
  * The README explains it under "Changing a setting". No wiring needed.
  */
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 void show(const __FlashStringHelper* name, long value) {
   Serial.print(F("  "));
@@ -25,67 +25,71 @@ void feature(const __FlashStringHelper* name, bool on) {
 }
 
 void printSettings() {
-#if defined(SS_SETTINGS_FILE)
-  Serial.println(F("Settings file: SignalSlotSettings.h found"));
+#if defined(PE_SETTINGS_FILE)
+  Serial.println(F("Settings file: PulseEventsSettings.h found"));
 #else
   Serial.println(F("Settings file: none found, using the defaults"));
 #endif
-#if defined(SS_PRESET_TINY)
+#if defined(PE_PRESET_TINY)
   Serial.println(F("Preset: TINY"));
-#elif defined(SS_PRESET_SMALL)
+#elif defined(PE_PRESET_SMALL)
   Serial.println(F("Preset: SMALL"));
 #else
   Serial.println(F("Preset: LARGE"));
 #endif
 
   Serial.println(F("Sizes:"));
-  show(F("SS_MAX_SIGNALS"), SS_MAX_SIGNALS);
-  show(F("SS_MAX_SLOTS"), SS_MAX_SLOTS);
-  show(F("SS_QUEUE_SIZE"), SS_QUEUE_SIZE);
-  show(F("SS_MAX_SCHEDULED"), SS_MAX_SCHEDULED);
-  show(F("SS_MAX_DEBOUNCE"), SS_MAX_DEBOUNCE);
-  show(F("SS_MAX_DEPENDENCIES"), SS_MAX_DEPENDENCIES);
-  show(F("SS_MAX_CHAINS"), SS_MAX_CHAINS);
-  show(F("SS_MAX_CHAIN_LEN"), SS_MAX_CHAIN_LEN);
-  show(F("SS_MAX_RECORDING"), SS_MAX_RECORDING);
-  show(F("SS_MAX_WATCHDOGS"), SS_MAX_WATCHDOGS);
-  show(F("SS_MAX_INPUTS"), SS_MAX_INPUTS);
-  show(F("SS_MAX_KEYS"), SS_MAX_KEYS);
-  show(F("SS_URGENT_QUEUE_SIZE"), SS_URGENT_QUEUE_SIZE);
-  show(F("SS_MAX_SEQUENCES"), SS_MAX_SEQUENCES);
-  show(F("SS_MAX_COMMANDS"), SS_MAX_COMMANDS);
-  show(F("SS_COMMAND_LINE"), SS_COMMAND_LINE);
+  show(F("PE_MAX_SIGNALS"), PE_MAX_SIGNALS);
+  show(F("PE_MAX_SLOTS"), PE_MAX_SLOTS);
+  show(F("PE_QUEUE_SIZE"), PE_QUEUE_SIZE);
+  show(F("PE_MAX_SCHEDULED"), PE_MAX_SCHEDULED);
+  show(F("PE_MAX_DEBOUNCE"), PE_MAX_DEBOUNCE);
+  show(F("PE_MAX_DEPENDENCIES"), PE_MAX_DEPENDENCIES);
+  show(F("PE_MAX_CHAINS"), PE_MAX_CHAINS);
+  show(F("PE_MAX_CHAIN_LEN"), PE_MAX_CHAIN_LEN);
+  show(F("PE_MAX_RECORDING"), PE_MAX_RECORDING);
+  show(F("PE_MAX_WATCHDOGS"), PE_MAX_WATCHDOGS);
+  show(F("PE_MAX_INPUTS"), PE_MAX_INPUTS);
+  show(F("PE_MAX_KEYS"), PE_MAX_KEYS);
+  show(F("PE_URGENT_QUEUE_SIZE"), PE_URGENT_QUEUE_SIZE);
+  show(F("PE_MAX_SEQUENCES"), PE_MAX_SEQUENCES);
+  show(F("PE_MAX_COMMANDS"), PE_MAX_COMMANDS);
+  show(F("PE_COMMAND_LINE"), PE_COMMAND_LINE);
+  show(F("PE_MAX_PLC_TIMERS"), PE_MAX_PLC_TIMERS);
+  show(F("PE_MAX_KEYPADS"), PE_MAX_KEYPADS);
 
   Serial.println(F("Features:"));
-  feature(F("SS_ENABLE_PRIORITIES"), SS_ENABLE_PRIORITIES);
-  feature(F("SS_ENABLE_CONSTRAINTS"), SS_ENABLE_CONSTRAINTS);
-  feature(F("SS_ENABLE_DEBOUNCING"), SS_ENABLE_DEBOUNCING);
-  feature(F("SS_ENABLE_DEPENDENCIES"), SS_ENABLE_DEPENDENCIES);
-  feature(F("SS_ENABLE_SCHEDULING"), SS_ENABLE_SCHEDULING);
-  feature(F("SS_ENABLE_CHAINS"), SS_ENABLE_CHAINS);
-  feature(F("SS_ENABLE_RECORDING"), SS_ENABLE_RECORDING);
-  feature(F("SS_ENABLE_PERFORMANCE"), SS_ENABLE_PERFORMANCE);
-  feature(F("SS_ENABLE_SLOW_WATCH"), SS_ENABLE_SLOW_WATCH);
-  feature(F("SS_ENABLE_HOOKS"), SS_ENABLE_HOOKS);
-  feature(F("SS_ENABLE_WATCHDOGS"), SS_ENABLE_WATCHDOGS);
-  feature(F("SS_ENABLE_INPUTS"), SS_ENABLE_INPUTS);
-  feature(F("SS_ENABLE_TRACE"), SS_ENABLE_TRACE);
-  feature(F("SS_ENABLE_LAST_FIRED"), SS_ENABLE_LAST_FIRED);
-  feature(F("SS_ENABLE_URGENT"), SS_ENABLE_URGENT);
-  feature(F("SS_ENABLE_SEQUENCES"), SS_ENABLE_SEQUENCES);
-  feature(F("SS_ENABLE_COMMANDS"), SS_ENABLE_COMMANDS);
-  feature(F("SS_ENABLE_WIDE_ARG"), SS_ENABLE_WIDE_ARG);
+  feature(F("PE_ENABLE_PRIORITIES"), PE_ENABLE_PRIORITIES);
+  feature(F("PE_ENABLE_CONSTRAINTS"), PE_ENABLE_CONSTRAINTS);
+  feature(F("PE_ENABLE_DEBOUNCING"), PE_ENABLE_DEBOUNCING);
+  feature(F("PE_ENABLE_DEPENDENCIES"), PE_ENABLE_DEPENDENCIES);
+  feature(F("PE_ENABLE_SCHEDULING"), PE_ENABLE_SCHEDULING);
+  feature(F("PE_ENABLE_CHAINS"), PE_ENABLE_CHAINS);
+  feature(F("PE_ENABLE_RECORDING"), PE_ENABLE_RECORDING);
+  feature(F("PE_ENABLE_PERFORMANCE"), PE_ENABLE_PERFORMANCE);
+  feature(F("PE_ENABLE_SLOW_WATCH"), PE_ENABLE_SLOW_WATCH);
+  feature(F("PE_ENABLE_HOOKS"), PE_ENABLE_HOOKS);
+  feature(F("PE_ENABLE_WATCHDOGS"), PE_ENABLE_WATCHDOGS);
+  feature(F("PE_ENABLE_INPUTS"), PE_ENABLE_INPUTS);
+  feature(F("PE_ENABLE_TRACE"), PE_ENABLE_TRACE);
+  feature(F("PE_ENABLE_LAST_FIRED"), PE_ENABLE_LAST_FIRED);
+  feature(F("PE_ENABLE_URGENT"), PE_ENABLE_URGENT);
+  feature(F("PE_ENABLE_SEQUENCES"), PE_ENABLE_SEQUENCES);
+  feature(F("PE_ENABLE_COMMANDS"), PE_ENABLE_COMMANDS);
+  feature(F("PE_ENABLE_PLC_TIMERS"), PE_ENABLE_PLC_TIMERS);
+  feature(F("PE_ENABLE_KEYPADS"), PE_ENABLE_KEYPADS);
+  feature(F("PE_ENABLE_WIDE_ARG"), PE_ENABLE_WIDE_ARG);
 
   Serial.println(F("Timing and limits:"));
-  show(F("SS_INPUT_POLL_MS"), SS_INPUT_POLL_MS);
-  show(F("SS_DEFAULT_PRIORITY"), SS_DEFAULT_PRIORITY);
-  show(F("SS_MAX_CHAIN_DEPTH"), SS_MAX_CHAIN_DEPTH);
-  show(F("SS_MAX_NESTING"), SS_MAX_NESTING);
-  show(F("SS_MAX_EVENTS_PER_UPDATE"), SS_MAX_EVENTS_PER_UPDATE);
-  show(F("SS_SEQ_MAX_WAIT"), SS_SEQ_MAX_WAIT);
+  show(F("PE_INPUT_POLL_MS"), PE_INPUT_POLL_MS);
+  show(F("PE_DEFAULT_PRIORITY"), PE_DEFAULT_PRIORITY);
+  show(F("PE_MAX_CHAIN_DEPTH"), PE_MAX_CHAIN_DEPTH);
+  show(F("PE_MAX_NESTING"), PE_MAX_NESTING);
+  show(F("PE_MAX_EVENTS_PER_UPDATE"), PE_MAX_EVENTS_PER_UPDATE);
+  show(F("PE_SEQ_MAX_WAIT"), PE_SEQ_MAX_WAIT);
 
-  Serial.print(F("A SignalSlot object takes "));
-  Serial.print((unsigned)sizeof(SignalSlot));
+  Serial.print(F("A PulseEvents object takes "));
+  Serial.print((unsigned)sizeof(PulseEvents));
   Serial.println(F(" bytes of RAM."));
   Serial.println(F("Type p to print this again."));
 }

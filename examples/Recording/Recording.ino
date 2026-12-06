@@ -14,25 +14,25 @@
  * sketch then only prints how to turn it on (see "Changing a setting" in the
  * README). It is on for the Mega, Nano Every and 32-bit boards.
  */
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 enum Sig : SignalId { SIG_A, SIG_B, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows: raise PE_MAX_SIGNALS (see Settings in the README)");
 
-SignalSlot ss;
+PulseEvents events;
 
 void onA() { Serial.print(millis()); Serial.println(F(" ms: A")); }
 void onB() { Serial.print(millis()); Serial.println(F(" ms: B")); }
 
 void setup() {
   Serial.begin(115200);
-  ss.connect(SIG_A, onA);
-  ss.connect(SIG_B, onB);
-#if SS_ENABLE_RECORDING
+  events.connect(SIG_A, onA);
+  events.connect(SIG_B, onB);
+#if PE_ENABLE_RECORDING
   Serial.println(F("Type r, then a and b a few times, then s, then p or f."));
 #else
-  Serial.println(F("Recording is turned off on this board (SS_ENABLE_RECORDING)."));
-  Serial.println(F("To turn it on, put #define SS_ENABLE_RECORDING 1 in SignalSlotSettings.h"));
+  Serial.println(F("Recording is turned off on this board (PE_ENABLE_RECORDING)."));
+  Serial.println(F("To turn it on, put #define PE_ENABLE_RECORDING 1 in PulseEventsSettings.h"));
   Serial.println(F("(see \"Changing a setting\" in the README)."));
 #endif
 }
@@ -40,21 +40,21 @@ void setup() {
 void loop() {
   if (Serial.available()) {
     switch (Serial.read()) {
-      case 'a': ss.emit(SIG_A); break;
-      case 'b': ss.emit(SIG_B); break;
-#if SS_ENABLE_RECORDING
-      case 'r': ss.startRecording(); Serial.println(F("Recording...")); break;
+      case 'a': events.emit(SIG_A); break;
+      case 'b': events.emit(SIG_B); break;
+#if PE_ENABLE_RECORDING
+      case 'r': events.startRecording(); Serial.println(F("Recording...")); break;
       case 's':
-        ss.stopRecording();
+        events.stopRecording();
         Serial.print(F("Recorded "));
-        Serial.print(ss.getRecordingCount());
+        Serial.print(events.getRecordingCount());
         Serial.println(F(" events."));
         break;
-      case 'p': if (ss.startPlayback(1.0f)) Serial.println(F("Playing back...")); break;
-      case 'f': if (ss.startPlayback(2.0f)) Serial.println(F("Playing back at double speed...")); break;
+      case 'p': if (events.startPlayback(1.0f)) Serial.println(F("Playing back...")); break;
+      case 'f': if (events.startPlayback(2.0f)) Serial.println(F("Playing back at double speed...")); break;
 #endif
       default: break;
     }
   }
-  ss.update();                           // playback runs here
+  events.update();                           // playback runs here
 }

@@ -2,7 +2,7 @@
  * Expander - buttons on an I2C port expander, read like the board's own pins
  *
  * A PCF8574 module adds 8 inputs over the two I2C wires. The sketch reads all
- * eight every 5 ms and gives SignalSlot a pin reader: pins below 100 are the
+ * eight every 5 ms and gives PulseEvents a pin reader: pins below 100 are the
  * board's own, and 100 to 107 are the expander's P0 to P7. addButton(),
  * watchPin() and the other inputs then work on expander pins as usual. A
  * 74HC165 shift register or an MCP23017 works the same way: only
@@ -16,7 +16,7 @@
  * Open the Serial Monitor at 115200 baud. Click or hold a button.
  */
 #include <Wire.h>
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 #if defined(ESP32)
 const uint8_t BOARD_BUTTON = 18;
@@ -30,9 +30,9 @@ const uint8_t EXPANDER = 0x20;           // I2C address of the PCF8574 (0x38 for
 const uint8_t EXP = 100;                 // the expander's pins are numbered from 100
 
 enum Sig : SignalId { SIG_CLICK, SIG_LONG, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows: raise PE_MAX_SIGNALS (see Settings in the README)");
 
-SignalSlot ss;
+PulseEvents events;
 uint8_t expanderBits = 0xFF;             // the last reading; a 1 is a released button
 
 void readExpander() {
@@ -71,13 +71,13 @@ void setup() {
   Wire.write((uint8_t)0xFF);             // a PCF8574 pin written 1 is an input with a pull-up
   if (Wire.endTransmission() != 0) Serial.println(F("No PCF8574 answers at 0x20: check the wiring."));
 
-  ss.setPinReader(readPin);              // before adding the inputs
+  events.setPinReader(readPin);              // before adding the inputs
   pinMode(BOARD_BUTTON, INPUT_PULLUP);   // with a reader set, pin modes are yours to set
-  ss.connect(SIG_CLICK, onClick);
-  ss.connect(SIG_LONG, onLong);
-  ss.addButton(EXP + 0, SIG_CLICK, SIG_LONG);
-  ss.addButton(EXP + 1, SIG_CLICK, SIG_LONG);
-  ss.addButton(BOARD_BUTTON, SIG_CLICK, SIG_LONG);
+  events.connect(SIG_CLICK, onClick);
+  events.connect(SIG_LONG, onLong);
+  events.addButton(EXP + 0, SIG_CLICK, SIG_LONG);
+  events.addButton(EXP + 1, SIG_CLICK, SIG_LONG);
+  events.addButton(BOARD_BUTTON, SIG_CLICK, SIG_LONG);
   Serial.println(F("Click or hold a button."));
 }
 
@@ -87,5 +87,5 @@ void loop() {
     lastRead = millis();
     readExpander();
   }
-  ss.update();
+  events.update();
 }

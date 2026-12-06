@@ -12,7 +12,7 @@
  * Open the Serial Monitor at 115200 baud. Without any wiring, type + or - and
  * press Enter. Type 0 to go back to zero. The number stays between 0 and 100.
  */
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 #if defined(ESP32)
 const uint8_t ENC_CLK = 18, ENC_DT = 19, DOWN_PIN = 21, UP_PIN = 22;
@@ -23,9 +23,9 @@ const uint8_t ENC_CLK = 2, ENC_DT = 3, DOWN_PIN = 4, UP_PIN = 5;
 #endif
 
 enum Sig : SignalId { SIG_TURN, SIG_UP, SIG_DOWN, SIG_ZERO, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows: raise PE_MAX_SIGNALS (see Settings in the README)");
 
-SignalSlot ss;
+PulseEvents events;
 int value = 50;
 
 void show() {
@@ -47,22 +47,22 @@ void onZero()      { value = 0; show(); }
 
 void setup() {
   Serial.begin(115200);
-  ss.connect(SIG_TURN, onTurn);
-  ss.connect(SIG_UP, onUp);
-  ss.connect(SIG_DOWN, onDown);
-  ss.connect(SIG_ZERO, onZero);
+  events.connect(SIG_TURN, onTurn);
+  events.connect(SIG_UP, onUp);
+  events.connect(SIG_DOWN, onDown);
+  events.connect(SIG_ZERO, onZero);
 
-  ss.addEncoder(ENC_CLK, ENC_DT, SIG_TURN);   // swap the two pins if it counts the wrong way
-  ss.addRepeatButton(UP_PIN, SIG_UP);
-  ss.addRepeatButton(DOWN_PIN, SIG_DOWN);
+  events.addEncoder(ENC_CLK, ENC_DT, SIG_TURN);   // swap the two pins if it counts the wrong way
+  events.addRepeatButton(UP_PIN, SIG_UP);
+  events.addRepeatButton(DOWN_PIN, SIG_DOWN);
   // A button module or touch sensor whose output goes HIGH when pressed:
-  //   ss.setPressedLevel(UP_PIN, HIGH);
-  ss.onKey(Serial, '+', SIG_UP);
-  ss.onKey(Serial, '-', SIG_DOWN);
-  ss.onKey(Serial, '0', SIG_ZERO);
+  //   events.setPressedLevel(UP_PIN, HIGH);
+  events.onKey(Serial, '+', SIG_UP);
+  events.onKey(Serial, '-', SIG_DOWN);
+  events.onKey(Serial, '0', SIG_ZERO);
   show();
 }
 
 void loop() {
-  ss.update();                           // the encoder, buttons and keys are read here
+  events.update();                           // the encoder, buttons and keys are read here
 }

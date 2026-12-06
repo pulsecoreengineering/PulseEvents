@@ -1,11 +1,11 @@
 {
-  "name": "SignalSlot",
-  "version": "1.2.0",
+  "name": "PulseEvents",
+  "version": "1.0.0",
   "description": "React to buttons, timers and sensors with named events and ready-made rules: debounce, throttle, schedules, dependencies and watchdogs. No heap, no STL, interrupt-safe emit.",
-  "keywords": "event, signal, slot, scheduler, debounce, button, encoder, analog, watchdog, sequence, command, embedded, isr",
+  "keywords": "event, signal, slot, scheduler, debounce, button, encoder, keypad, analog, watchdog, plc, sequence, command, embedded, isr",
   "repository": {
     "type": "git",
-    "url": "https://github.com/pulsecoreengineering/SignalSlot.git"
+    "url": "https://github.com/pulsecoreengineering/PulseEvents.git"
   },
   "authors": {
     "name": "Alex Gabriel Malisa"
@@ -13,7 +13,7 @@
   "license": "MIT",
   "frameworks": "arduino",
   "platforms": "*",
-  "headers": "SignalSlot.h",
+  "headers": "PulseEvents.h",
   "build": {
     "srcDir": "src"
   }

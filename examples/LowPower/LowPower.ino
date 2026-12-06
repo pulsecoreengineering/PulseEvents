@@ -12,7 +12,7 @@
  * the ESP32-S3 or C3, the Serial Monitor may disconnect while it sleeps).
  * Other boards wait with delay(): that saves no power but shows the idea.
  */
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 #if defined(__AVR__)
   #include <avr/sleep.h>
 #elif defined(ESP32)
@@ -26,12 +26,12 @@ const uint8_t LED_PIN = 13;              // this board has no LED_BUILTIN: use y
 #endif
 
 enum Sig : SignalId { SIG_LED_ON, SIG_LED_OFF, SIG_REPORT, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows: raise PE_MAX_SIGNALS (see Settings in the README)");
 
-SignalSlot ss;
+PulseEvents events;
 uint32_t sleptMs = 0;
 
-void ledOn()  { digitalWrite(LED_PIN, HIGH); ss.schedule(SIG_LED_OFF, 50); }
+void ledOn()  { digitalWrite(LED_PIN, HIGH); events.schedule(SIG_LED_OFF, 50); }
 void ledOff() { digitalWrite(LED_PIN, LOW); }
 
 void report() {
@@ -60,16 +60,16 @@ void sleepFor(uint32_t ms) {
 void setup() {
   Serial.begin(115200);
   pinMode(LED_PIN, OUTPUT);
-  ss.connect(SIG_LED_ON, ledOn);
-  ss.connect(SIG_LED_OFF, ledOff);
-  ss.connect(SIG_REPORT, report);
-  ss.schedule(SIG_LED_ON, 2000, Arg(), true, 2000);     // flash every 2 s
-  ss.schedule(SIG_REPORT, 10000, Arg(), true, 10000);   // report every 10 s
+  events.connect(SIG_LED_ON, ledOn);
+  events.connect(SIG_LED_OFF, ledOff);
+  events.connect(SIG_REPORT, report);
+  events.schedule(SIG_LED_ON, 2000, Arg(), true, 2000);     // flash every 2 s
+  events.schedule(SIG_REPORT, 10000, Arg(), true, 10000);   // report every 10 s
 }
 
 void loop() {
-  ss.update();
-  uint32_t idle = ss.msUntilNext();      // how long until anything is due
+  events.update();
+  uint32_t idle = events.msUntilNext();      // how long until anything is due
   if (idle > 1000) idle = 1000;          // wake at least once a second anyway
   if (idle >= 2) {
     uint32_t start = millis();

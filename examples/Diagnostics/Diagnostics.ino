@@ -12,12 +12,12 @@
  *   t  turn the trace on or off
  * No wiring needed.
  */
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 enum Sig : SignalId { SIG_TICK, SIG_DATA, SIG_FLOOD, SIG_BAD, SIG_PRINT, SIG_TRACE, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows: raise PE_MAX_SIGNALS (see Settings in the README)");
 
-SignalSlot ss;
+PulseEvents events;
 unsigned long ticks = 0;
 bool tracing = false;
 
@@ -37,8 +37,8 @@ void onProblem(uint8_t code, SignalId id, uint8_t detail) {
   Serial.print(F("Problem "));
   Serial.print(code);
   switch (code) {
-    case SS_DIAG_QUEUE_FULL: Serial.print(F(" (queue full, event dropped)")); break;
-    case SS_DIAG_BAD_SIGNAL: Serial.print(F(" (no such signal)")); break;
+    case PE_DIAG_QUEUE_FULL: Serial.print(F(" (queue full, event dropped)")); break;
+    case PE_DIAG_BAD_SIGNAL: Serial.print(F(" (no such signal)")); break;
     default: break;
   }
   Serial.print(F(" on signal "));
@@ -49,49 +49,49 @@ void onTick()       { ticks++; }
 void onData(Arg a)  { (void)a; }
 
 void flood() {
-  for (uint8_t i = 0; i < SS_QUEUE_SIZE + 3; i++) ss.emit(SIG_DATA, Arg::Uint(i));
+  for (uint8_t i = 0; i < PE_QUEUE_SIZE + 3; i++) events.emit(SIG_DATA, Arg::Uint(i));
   Serial.print(F("Dropped so far: "));
-  Serial.println(ss.droppedEvents());
+  Serial.println(events.droppedEvents());
 }
 
-void emitBadSignal() { ss.emit(SS_MAX_SIGNALS); }
+void emitBadSignal() { events.emit(PE_MAX_SIGNALS); }
 
 void toggleTrace() {
   tracing = !tracing;
-  if (tracing) ss.traceTo(Serial);       // a line for every event from now on
-  else ss.traceOff();
+  if (tracing) events.traceTo(Serial);       // a line for every event from now on
+  else events.traceOff();
   Serial.println(tracing ? F("Trace on") : F("Trace off"));
 }
 
 void printOverview() {
-  ss.printSystemState();                 // slots, queue, schedules... in use now and at most
+  events.printSystemState();                 // slots, queue, schedules... in use now and at most
   Serial.print(F("Peak queue use: "));
-  Serial.print((int)ss.peakQueued());
+  Serial.print((int)events.peakQueued());
   Serial.print(F(" of "));
-  Serial.println((int)SS_QUEUE_SIZE);
+  Serial.println((int)PE_QUEUE_SIZE);
   Serial.print(F("Ticks so far: "));
   Serial.println(ticks);
 }
 
 void setup() {
   Serial.begin(115200);
-  ss.setDiagnosticsCallback(onProblem);
-  ss.setNameResolver(signalName);
-  ss.connect(SIG_TICK, onTick);
-  ss.connect(SIG_DATA, onData);
-  ss.connect(SIG_FLOOD, flood);
-  ss.connect(SIG_BAD, emitBadSignal);
-  ss.connect(SIG_PRINT, printOverview);
-  ss.connect(SIG_TRACE, toggleTrace);
-  ss.onKey(Serial, 'f', SIG_FLOOD);
-  ss.onKey(Serial, 'b', SIG_BAD);
-  ss.onKey(Serial, 'p', SIG_PRINT);
-  ss.onKey(Serial, 't', SIG_TRACE);
-  ss.every(1000, SIG_TICK);
+  events.setDiagnosticsCallback(onProblem);
+  events.setNameResolver(signalName);
+  events.connect(SIG_TICK, onTick);
+  events.connect(SIG_DATA, onData);
+  events.connect(SIG_FLOOD, flood);
+  events.connect(SIG_BAD, emitBadSignal);
+  events.connect(SIG_PRINT, printOverview);
+  events.connect(SIG_TRACE, toggleTrace);
+  events.onKey(Serial, 'f', SIG_FLOOD);
+  events.onKey(Serial, 'b', SIG_BAD);
+  events.onKey(Serial, 'p', SIG_PRINT);
+  events.onKey(Serial, 't', SIG_TRACE);
+  events.every(1000, SIG_TICK);
   printOverview();
   Serial.println(F("Type f, b, p or t"));
 }
 
 void loop() {
-  ss.update();                           // keys are read here too
+  events.update();                           // keys are read here too
 }

@@ -26,15 +26,15 @@
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 const uint8_t OLED_HEIGHT = 64;          // 32 for a 128x32 screen
 const uint8_t OLED_ADDRESS = 0x3C;       // some screens use 0x3D
 
 enum Sig : SignalId { SIG_KNOB, SIG_REDRAW, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows: raise PE_MAX_SIGNALS (see Settings in the README)");
 
-SignalSlot ss;
+PulseEvents events;
 Adafruit_SSD1306 oled(128, OLED_HEIGHT, &Wire, -1);   // -1: no reset pin
 
 uint16_t knob = 0;                       // the reading, 0 to 1023
@@ -44,7 +44,7 @@ bool redrawWaiting = false;
 void changed() {                         // call after changing anything shown
   if (!redrawWaiting) {                  // one redraw, 100 ms after the first change
     redrawWaiting = true;
-    ss.after(100, SIG_REDRAW);
+    events.after(100, SIG_REDRAW);
   }
 }
 
@@ -75,12 +75,12 @@ void setup() {
   if (!oled.begin(SSD1306_SWITCHCAPVCC, OLED_ADDRESS)) {
     Serial.println(F("SSD1306 not found, or not enough RAM for its screen buffer."));
   }
-  ss.connect(SIG_KNOB, onKnob);
-  ss.connect(SIG_REDRAW, redraw);
-  ss.trackAnalog(A0, SIG_KNOB, 4);       // when the reading moves by 4 or more
+  events.connect(SIG_KNOB, onKnob);
+  events.connect(SIG_REDRAW, redraw);
+  events.trackAnalog(A0, SIG_KNOB, 4);       // when the reading moves by 4 or more
   changed();                             // draw the screen once
 }
 
 void loop() {
-  ss.update();
+  events.update();
 }

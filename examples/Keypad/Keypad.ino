@@ -15,7 +15,7 @@
  *
  * Keypads are on for every board except the smallest ones, such as the ATtiny85.
  */
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 #if defined(ESP32)
 const uint8_t ROW_PINS[4] = { 13, 12, 14, 27 };
@@ -34,9 +34,9 @@ const char KEYS[] = "123A"
 const char CODE[] = "1234";
 
 enum Sig : SignalId { SIG_KEY, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows: raise PE_MAX_SIGNALS (see Settings in the README)");
 
-SignalSlot ss;
+PulseEvents events;
 char typed[8];
 uint8_t typedLen = 0;
 
@@ -59,16 +59,16 @@ void onKeyPress(Arg a) {
 
 void setup() {
   Serial.begin(115200);
-  ss.connect(SIG_KEY, onKeyPress);
-#if SS_ENABLE_KEYPADS
-  ss.addKeypad(ROW_PINS, 4, COL_PINS, 4, KEYS, SIG_KEY);
+  events.connect(SIG_KEY, onKeyPress);
+#if PE_ENABLE_KEYPADS
+  events.addKeypad(ROW_PINS, 4, COL_PINS, 4, KEYS, SIG_KEY);
 #else
-  Serial.println(F("Keypads are turned off on this board: set SS_ENABLE_KEYPADS to 1 (see the README)."));
+  Serial.println(F("Keypads are turned off on this board: set PE_ENABLE_KEYPADS to 1 (see the README)."));
 #endif
-  ss.onKey(Serial, 0, SIG_KEY);          // every key typed in the Serial Monitor too
+  events.onKey(Serial, 0, SIG_KEY);          // every key typed in the Serial Monitor too
   Serial.println(F("Enter the code."));
 }
 
 void loop() {
-  ss.update();
+  events.update();
 }

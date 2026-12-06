@@ -18,7 +18,7 @@
  * sketch then only says so; see "Changing a setting" in the README to turn
  * them on. They are on for the Mega, Nano Every and 32-bit boards.
  */
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 #if defined(ESP32)
 const uint8_t DOOR_PIN = 18;
@@ -39,9 +39,9 @@ enum Sig : SignalId {
   SIG_ALARM, SIG_FAN, SIG_LUBE,          // the timers' outputs, also 1 and 0
   SIG_COUNT
 };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows: raise PE_MAX_SIGNALS (see Settings in the README)");
 
-SignalSlot ss;
+PulseEvents events;
 bool doorOpen = false;
 bool motorOn = false;
 
@@ -51,7 +51,7 @@ void say(const __FlashStringHelper* what) {
   Serial.println(what);
 }
 
-#if SS_ENABLE_PLC_TIMERS
+#if PE_ENABLE_PLC_TIMERS
 void onAlarm(Arg on) {
   digitalWrite(ALARM_LED, on.i ? HIGH : LOW);
   say(on.i ? F("ALARM: the door has been open for 10 s") : F("alarm off"));
@@ -61,7 +61,7 @@ void onLube(Arg on) { say(on.i ? F("lube pump on") : F("lube pump off")); }
 
 void setDoor(bool open) {
   doorOpen = open;
-  ss.emit(SIG_DOOR, Arg::Int(open));
+  events.emit(SIG_DOOR, Arg::Int(open));
   say(open ? F("door open") : F("door closed"));
 }
 
@@ -70,38 +70,38 @@ void onDoorKey()          { setDoor(!doorOpen); }         // d: the same without
 
 void onMotorKey() {                      // m: start or stop the motor
   motorOn = !motorOn;
-  ss.emit(SIG_MOTOR, Arg::Int(motorOn));
+  events.emit(SIG_MOTOR, Arg::Int(motorOn));
   say(motorOn ? F("motor started") : F("motor stopped"));
 }
 #endif
 
 void setup() {
   Serial.begin(115200);
-#if SS_ENABLE_PLC_TIMERS
+#if PE_ENABLE_PLC_TIMERS
   pinMode(ALARM_LED, OUTPUT);
   pinMode(DOOR_PIN, INPUT_PULLUP);
-  ss.connect(SIG_ALARM, onAlarm);
-  ss.connect(SIG_FAN, onFan);
-  ss.connect(SIG_LUBE, onLube);
-  ss.connect(SIG_DOOR_PIN, onDoorPin);
-  ss.connect(SIG_DOOR_KEY, onDoorKey);
-  ss.connect(SIG_MOTOR_KEY, onMotorKey);
+  events.connect(SIG_ALARM, onAlarm);
+  events.connect(SIG_FAN, onFan);
+  events.connect(SIG_LUBE, onLube);
+  events.connect(SIG_DOOR_PIN, onDoorPin);
+  events.connect(SIG_DOOR_KEY, onDoorKey);
+  events.connect(SIG_MOTOR_KEY, onMotorKey);
 
   // The same signal for on and off: it carries 1 when the output turns on
   // and 0 when it turns off, so one slot handles both.
-  ss.onDelay(SIG_DOOR, 10000, SIG_ALARM, SIG_ALARM);
-  ss.offDelay(SIG_MOTOR, 5000, SIG_FAN, SIG_FAN);
-  ss.pulse(SIG_MOTOR, 2000, SIG_LUBE, SIG_LUBE);
+  events.onDelay(SIG_DOOR, 10000, SIG_ALARM, SIG_ALARM);
+  events.offDelay(SIG_MOTOR, 5000, SIG_FAN, SIG_FAN);
+  events.pulse(SIG_MOTOR, 2000, SIG_LUBE, SIG_LUBE);
 
-  ss.watchPin(DOOR_PIN, SIG_DOOR_PIN);
-  ss.onKey(Serial, 'd', SIG_DOOR_KEY);
-  ss.onKey(Serial, 'm', SIG_MOTOR_KEY);
+  events.watchPin(DOOR_PIN, SIG_DOOR_PIN);
+  events.onKey(Serial, 'd', SIG_DOOR_KEY);
+  events.onKey(Serial, 'm', SIG_MOTOR_KEY);
   Serial.println(F("Type d (door) or m (motor) and press Enter."));
 #else
-  Serial.println(F("PLC timers are turned off on this board: set SS_ENABLE_PLC_TIMERS to 1 (see the README)."));
+  Serial.println(F("PLC timers are turned off on this board: set PE_ENABLE_PLC_TIMERS to 1 (see the README)."));
 #endif
 }
 
 void loop() {
-  ss.update();
+  events.update();
 }

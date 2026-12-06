@@ -8,7 +8,7 @@
  * off. Double click: the LED blinks three times. Open the Serial Monitor at
  * 115200 baud to see each event.
  */
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 #ifdef LED_BUILTIN
 const uint8_t LED_PIN = LED_BUILTIN;
@@ -18,9 +18,9 @@ const uint8_t LED_PIN = 13;              // this board has no LED_BUILTIN: use y
 const uint8_t BUTTON_PIN = 2;
 
 enum Sig : SignalId { SIG_CLICK, SIG_LONG_PRESS, SIG_DOUBLE_CLICK, SIG_BLINK, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows: raise PE_MAX_SIGNALS (see Settings in the README)");
 
-SignalSlot ss;
+PulseEvents events;
 bool ledOn = false;
 uint8_t blinksLeft = 0;
 
@@ -35,26 +35,26 @@ void onLongPress() { Serial.println(F("long press")); setLed(false); }
 void onDoubleClick() {
   Serial.println(F("double click"));
   blinksLeft = 6;                        // 6 changes = 3 blinks
-  ss.schedule(SIG_BLINK, 0);             // start right away
+  events.schedule(SIG_BLINK, 0);             // start right away
 }
 
 void blinkStep() {
   setLed(!ledOn);
   blinksLeft--;
-  if (blinksLeft > 0) ss.schedule(SIG_BLINK, 150);   // next change in 150 ms
+  if (blinksLeft > 0) events.schedule(SIG_BLINK, 150);   // next change in 150 ms
 }
 
 void setup() {
   Serial.begin(115200);
   pinMode(LED_PIN, OUTPUT);
-  ss.connect(SIG_CLICK, onClick);
-  ss.connect(SIG_LONG_PRESS, onLongPress);
-  ss.connect(SIG_DOUBLE_CLICK, onDoubleClick);
-  ss.connect(SIG_BLINK, blinkStep);
-  ss.addButton(BUTTON_PIN, SIG_CLICK, SIG_LONG_PRESS, SIG_DOUBLE_CLICK);
+  events.connect(SIG_CLICK, onClick);
+  events.connect(SIG_LONG_PRESS, onLongPress);
+  events.connect(SIG_DOUBLE_CLICK, onDoubleClick);
+  events.connect(SIG_BLINK, blinkStep);
+  events.addButton(BUTTON_PIN, SIG_CLICK, SIG_LONG_PRESS, SIG_DOUBLE_CLICK);
   Serial.println(F("Click, hold or double-click the button on pin 2."));
 }
 
 void loop() {
-  ss.update();                           // the button is read here
+  events.update();                           // the button is read here
 }

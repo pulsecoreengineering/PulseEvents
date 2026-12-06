@@ -6,7 +6,7 @@ failed=0
 run() {   # name, run_ms, steps, expected output lines...
   local name=$1 ms=$2 steps=$3; shift 3
   if ! g++ -std=gnu++11 -Wall -Wextra -Werror $CONFIG -I mock -I ../src -DEXAMPLE="\"../examples/$name/$name.ino\"" \
-       -DRUN_MS=$ms "-DSTEPS=$steps" example_runner.cpp ../src/SignalSlot.cpp -o example_$name 2>build.log; then
+       -DRUN_MS=$ms "-DSTEPS=$steps" example_runner.cpp ../src/PulseEvents.cpp -o example_$name 2>build.log; then
     failed=1; echo "FAIL  $name does not build:"; sed 's/^/      /' build.log | head -5; return
   fi
   local out; out=$(./example_$name); local ok=1
@@ -45,9 +45,9 @@ CONFIG=-DDHT_FAIL run DHT22 11000 "{0,0,0,0}" "DHT22: no answer this time" "DHT2
 run SHT31       2100  "{0,0,0,0}" "temperature: 25.00" "humidity: 50.00"
 run SignalCount 4100  "{2500,'r',0,0}" "Signals used: 3 of 32" "Blinks so far: 4" "Count reset." "Blinks so far: 3"
 run Settings    100   "{50,'p',0,0}" "Settings file: none found, using the defaults" "Preset: LARGE" \
-                      "SS_MAX_SIGNALS: 32" "SS_ENABLE_PERFORMANCE: on" "SS_ENABLE_WIDE_ARG: off" "bytes of RAM." \
-                      "SS_ENABLE_URGENT: on" "SS_MAX_SEQUENCES: 8" "SS_COMMAND_LINE: 96" "SS_SEQ_MAX_WAIT: 4" \
-                      "SS_MAX_PLC_TIMERS: 8" "SS_MAX_KEYPADS: 2"
+                      "PE_MAX_SIGNALS: 32" "PE_ENABLE_PERFORMANCE: on" "PE_ENABLE_WIDE_ARG: off" "bytes of RAM." \
+                      "PE_ENABLE_URGENT: on" "PE_MAX_SEQUENCES: 8" "PE_COMMAND_LINE: 96" "PE_SEQ_MAX_WAIT: 4" \
+                      "PE_MAX_PLC_TIMERS: 8" "PE_MAX_KEYPADS: 2"
 run UrgentStop  4000  "{100,'g',0,0},{1300,0,2,0},{1400,0,2,1},{3000,'g',0,0},{3100,'r',0,0}" \
                       "Job started: 5 moves" "  move 3" "EMERGENCY STOP" "  move 4 skipped" "  move 5 skipped" \
                       "Stopped: type r first." "Stop cleared."
@@ -82,25 +82,25 @@ run Keypad      2000  "{100,3,9,5},{200,4,9,5},{300,3,9,4},{400,4,9,4},{500,3,9,
                       "Unlocked." "Wrong code."
 # With the Uno's settings: the pools are big enough for the examples that use the
 # most inputs and keys, and the two examples for features that are off there say so
-CONFIG=-DSS_PRESET_TINY run Encoder     3000 "{100,'+',0,0},{400,0,2,0},{402,0,3,0},{404,0,2,1},{406,0,3,1},{600,0,5,0},{1300,0,5,1}" \
+CONFIG=-DPE_PRESET_TINY run Encoder     3000 "{100,'+',0,0},{400,0,2,0},{402,0,3,0},{404,0,2,1},{406,0,3,1},{600,0,5,0},{1300,0,5,1}" \
                       "Value: 51" "Value: 52" "Value: 53" "Value: 55"
-CONFIG=-DSS_PRESET_TINY run Diagnostics 3000 "{300,'p',0,0},{400,'t',0,0}" "Trace on" "1000 ms  tick (0)"
-CONFIG=-DSS_PRESET_TINY run Settings    100 "{0,0,0,0}" "Preset: TINY" "SS_MAX_SIGNALS: 8" "SS_ENABLE_CHAINS: off" \
-                      "SS_ENABLE_SEQUENCES: off" "SS_COMMAND_LINE: 32" "SS_ENABLE_PLC_TIMERS: off" "SS_ENABLE_KEYPADS: on"
-CONFIG=-DSS_PRESET_TINY run DHT22       5100 "{0,0,0,0}" "temperature: 23.40" "humidity: 45.00"
-CONFIG=-DSS_PRESET_TINY run SHT31       2100 "{0,0,0,0}" "temperature: 25.00" "humidity: 50.00"
-CONFIG=-DSS_PRESET_TINY run Sensor      3000 "{0,1,A0,640},{1500,'?',0,0}" "Reading changed to 10" "changed 500 ms ago"
-CONFIG=-DSS_PRESET_TINY run UrgentStop 3500 "{100,'g',0,0},{1300,0,2,0},{1400,0,2,1}" \
+CONFIG=-DPE_PRESET_TINY run Diagnostics 3000 "{300,'p',0,0},{400,'t',0,0}" "Trace on" "1000 ms  tick (0)"
+CONFIG=-DPE_PRESET_TINY run Settings    100 "{0,0,0,0}" "Preset: TINY" "PE_MAX_SIGNALS: 8" "PE_ENABLE_CHAINS: off" \
+                      "PE_ENABLE_SEQUENCES: off" "PE_COMMAND_LINE: 32" "PE_ENABLE_PLC_TIMERS: off" "PE_ENABLE_KEYPADS: on"
+CONFIG=-DPE_PRESET_TINY run DHT22       5100 "{0,0,0,0}" "temperature: 23.40" "humidity: 45.00"
+CONFIG=-DPE_PRESET_TINY run SHT31       2100 "{0,0,0,0}" "temperature: 25.00" "humidity: 50.00"
+CONFIG=-DPE_PRESET_TINY run Sensor      3000 "{0,1,A0,640},{1500,'?',0,0}" "Reading changed to 10" "changed 500 ms ago"
+CONFIG=-DPE_PRESET_TINY run UrgentStop 3500 "{100,'g',0,0},{1300,0,2,0},{1400,0,2,1}" \
                       "Urgent signals are turned off" "  move 5" "EMERGENCY STOP"
-CONFIG=-DSS_PRESET_TINY run Sequence  100 "{0,0,0,0}" "Sequences are turned off on this board"
-CONFIG=-DSS_PRESET_TINY run Commands  100 "{0,0,0,0}" "Commands are turned off on this board"
-CONFIG=-DSS_PRESET_TINY run TimerControl 2000 "{100,'+',0,0},{300,'b',0,0}" "Blinking every 500 ms" "beep"
-CONFIG=-DSS_PRESET_TINY run Expander  2000 "{100,0,100,0},{200,0,100,1},{600,0,4,0},{1500,0,4,1}" "P0: click" "pin 4: long press"
-CONFIG=-DSS_PRESET_TINY run Channels  1100 "{500,0,2,0},{700,'p',0,0}" "Pulse 1 at 500000 us" "Pulse 2 at 700000 us"
-CONFIG=-DSS_PRESET_TINY run DisplayLCD 3500 "{0,1,A0,153},{2500,'+',0,0},{2600,1,A0,133}" "Set 23 C  heat" "lines drawn: 5"
-CONFIG=-DSS_PRESET_TINY run DisplayOLED 3000 "{0,1,A0,0},{500,1,A0,1000}" "OLED: [1000|redraws"
-CONFIG=-DSS_PRESET_TINY run PlcTimers 100 "{0,0,0,0}" "PLC timers are turned off on this board"
-CONFIG=-DSS_PRESET_TINY run Keypad    2000 "{100,3,9,5},{200,4,9,5},{300,3,6,3},{400,4,6,3}" "Wrong code."
-CONFIG=-DSS_PRESET_TINY run Chains    100 "{0,0,0,0}" "Chains are turned off on this board"
-CONFIG=-DSS_PRESET_TINY run Recording 100 "{0,0,0,0}" "Recording is turned off on this board"
+CONFIG=-DPE_PRESET_TINY run Sequence  100 "{0,0,0,0}" "Sequences are turned off on this board"
+CONFIG=-DPE_PRESET_TINY run Commands  100 "{0,0,0,0}" "Commands are turned off on this board"
+CONFIG=-DPE_PRESET_TINY run TimerControl 2000 "{100,'+',0,0},{300,'b',0,0}" "Blinking every 500 ms" "beep"
+CONFIG=-DPE_PRESET_TINY run Expander  2000 "{100,0,100,0},{200,0,100,1},{600,0,4,0},{1500,0,4,1}" "P0: click" "pin 4: long press"
+CONFIG=-DPE_PRESET_TINY run Channels  1100 "{500,0,2,0},{700,'p',0,0}" "Pulse 1 at 500000 us" "Pulse 2 at 700000 us"
+CONFIG=-DPE_PRESET_TINY run DisplayLCD 3500 "{0,1,A0,153},{2500,'+',0,0},{2600,1,A0,133}" "Set 23 C  heat" "lines drawn: 5"
+CONFIG=-DPE_PRESET_TINY run DisplayOLED 3000 "{0,1,A0,0},{500,1,A0,1000}" "OLED: [1000|redraws"
+CONFIG=-DPE_PRESET_TINY run PlcTimers 100 "{0,0,0,0}" "PLC timers are turned off on this board"
+CONFIG=-DPE_PRESET_TINY run Keypad    2000 "{100,3,9,5},{200,4,9,5},{300,3,6,3},{400,4,6,3}" "Wrong code."
+CONFIG=-DPE_PRESET_TINY run Chains    100 "{0,0,0,0}" "Chains are turned off on this board"
+CONFIG=-DPE_PRESET_TINY run Recording 100 "{0,0,0,0}" "Recording is turned off on this board"
 exit $failed

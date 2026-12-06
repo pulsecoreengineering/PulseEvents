@@ -10,21 +10,21 @@
  * The sensor here is pin A0 divided into 16 steps, so a knob on A0 works
  * (wired as in the Analog example). Put your own sensor in readSensor().
  */
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 const uint8_t SENSOR_PIN = A0;
 
 enum Sig : SignalId { SIG_READ, SIG_READING, SIG_ASK, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows: raise PE_MAX_SIGNALS (see Settings in the README)");
 
-SignalSlot ss;
+PulseEvents events;
 
 int readSensor() {
   return analogRead(SENSOR_PIN) / 64;    // 0..15
 }
 
 void takeReading() {
-  ss.emit(SIG_READING, Arg::Int(readSensor()));
+  events.emit(SIG_READING, Arg::Int(readSensor()));
 }
 
 void onNewReading(Arg a) {
@@ -34,9 +34,9 @@ void onNewReading(Arg a) {
 
 void onAsk() {
   Serial.print(F("Last reading "));
-  Serial.print(ss.lastValue(SIG_READING).i);
+  Serial.print(events.lastValue(SIG_READING).i);
   Serial.print(F(", changed "));
-  Serial.print(ss.msSince(SIG_READING));
+  Serial.print(events.msSince(SIG_READING));
   Serial.println(F(" ms ago"));
 }
 
@@ -45,14 +45,14 @@ void setup() {
 #if defined(ARDUINO_ARCH_ESP32)
   analogReadResolution(10);              // 0..1023 like an Uno
 #endif
-  ss.connect(SIG_READ, takeReading);
-  ss.connect(SIG_READING, onNewReading);
-  ss.connect(SIG_ASK, onAsk);
-  ss.setChangesOnly(SIG_READING);        // the same reading again is dropped
-  ss.every(1000, SIG_READ);
-  ss.onKey(Serial, '?', SIG_ASK);
+  events.connect(SIG_READ, takeReading);
+  events.connect(SIG_READING, onNewReading);
+  events.connect(SIG_ASK, onAsk);
+  events.setChangesOnly(SIG_READING);        // the same reading again is dropped
+  events.every(1000, SIG_READ);
+  events.onKey(Serial, '?', SIG_ASK);
 }
 
 void loop() {
-  ss.update();
+  events.update();
 }

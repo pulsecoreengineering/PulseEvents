@@ -1,5 +1,5 @@
 /*
- * SelfTest - checks SignalSlot on your board and prints PASS or FAIL
+ * SelfTest - checks PulseEvents on your board and prints PASS or FAIL
  *
  * Upload it, open the Serial Monitor at 115200 baud and wait about 10 seconds.
  * The last line says RESULT: PASS or RESULT: FAIL.
@@ -15,7 +15,7 @@
  * On boards with two cores (ESP32, Raspberry Pi Pico) a last test needs no
  * wire: the other core sends 20000 events while the main loop uses the bus.
  */
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 // PWM_PIN must support analogWrite(), IRQ_PIN must support attachInterrupt().
 // Change them if your board needs other pins.
@@ -37,9 +37,9 @@ const uint8_t PWM_PIN = 9, IRQ_PIN = 2;      // Uno, Nano, Mega, Nano Every
 #endif
 
 enum Sig : SignalId { SIG_TICK, SIG_ORDER, SIG_DEBOUNCED, SIG_EDGE, SIG_MAIN, SIG_OTHER_CORE, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows: raise PE_MAX_SIGNALS (see Settings in the README)");
 
-SignalSlot ss;
+PulseEvents events;
 uint8_t passed = 0, failed = 0;
 
 void report(bool ok, const __FlashStringHelper* what, long value) {
@@ -60,7 +60,7 @@ void info(const __FlashStringHelper* what, long value) {
 // Busy-wait that keeps the bus running (and feeds the ESP8266 watchdog).
 void runFor(uint32_t ms) {
     uint32_t start = millis();
-    while (millis() - start < ms) { ss.update(); yield(); }
+    while (millis() - start < ms) { events.update(); yield(); }
 }
 
 // ---------- 1. repeating schedule keeps time ----------
@@ -74,13 +74,13 @@ void onTick() {
 }
 
 void testSchedule() {
-#if SS_ENABLE_SCHEDULING
-    ss.connect(SIG_TICK, onTick);
+#if PE_ENABLE_SCHEDULING
+    events.connect(SIG_TICK, onTick);
     ticks = 0; tickMaxLate = 0;
     tickStart = millis();
-    ss.schedule(SIG_TICK, 10, Arg(), true, 10);   // every 10 ms
+    events.schedule(SIG_TICK, 10, Arg(), true, 10);   // every 10 ms
     runFor(1005);
-    ss.cancelAll(SIG_TICK);
+    events.cancelAll(SIG_TICK);
     report(ticks >= 99 && ticks <= 101, F("100 ticks of 10 ms in one second"), ticks);
     report(tickMaxLate <= 3, F("worst tick lateness (ms)"), (long)tickMaxLate);
 #endif
@@ -96,24 +96,24 @@ void onOrder(Arg a) {
 }
 
 void testOrder() {
-    ss.connect(SIG_ORDER, onOrder);
+    events.connect(SIG_ORDER, onOrder);
     nextExpected = 0; outOfOrder = 0; orderCount = 0;
-    for (uint8_t i = 0; i < SS_QUEUE_SIZE; i++) ss.emit(SIG_ORDER, Arg::Uint(i));
-    while (ss.queuedEvents()) ss.update();
-    report(outOfOrder == 0 && orderCount == SS_QUEUE_SIZE, F("events delivered in order"), orderCount);
+    for (uint8_t i = 0; i < PE_QUEUE_SIZE; i++) events.emit(SIG_ORDER, Arg::Uint(i));
+    while (events.queuedEvents()) events.update();
+    report(outOfOrder == 0 && orderCount == PE_QUEUE_SIZE, F("events delivered in order"), orderCount);
 }
 
 // ---------- 3. a full queue drops and counts, never corrupts ----------
 void testOverflow() {
-    uint16_t droppedBefore = ss.droppedEvents();
+    uint16_t droppedBefore = events.droppedEvents();
     uint8_t refused = 0;
-    for (uint8_t i = 0; i < SS_QUEUE_SIZE + 3; i++) {
-        if (!ss.emit(SIG_ORDER, Arg::Uint(i))) refused++;
+    for (uint8_t i = 0; i < PE_QUEUE_SIZE + 3; i++) {
+        if (!events.emit(SIG_ORDER, Arg::Uint(i))) refused++;
     }
-    uint16_t dropped = (uint16_t)(ss.droppedEvents() - droppedBefore);
+    uint16_t dropped = (uint16_t)(events.droppedEvents() - droppedBefore);
     nextExpected = 0; outOfOrder = 0; orderCount = 0;
-    while (ss.queuedEvents()) ss.update();
-    report(refused == 3 && dropped == 3 && orderCount == SS_QUEUE_SIZE && outOfOrder == 0,
+    while (events.queuedEvents()) events.update();
+    report(refused == 3 && dropped == 3 && orderCount == PE_QUEUE_SIZE && outOfOrder == 0,
            F("full queue refuses and counts extra events"), dropped);
 }
 
@@ -123,13 +123,13 @@ uint32_t debAt;
 void onDebounced() { debFires++; debAt = millis(); }
 
 void testDebounce() {
-#if SS_ENABLE_DEBOUNCING
-    ss.connect(SIG_DEBOUNCED, onDebounced);
-    ss.setDebounce(SIG_DEBOUNCED, 30);
+#if PE_ENABLE_DEBOUNCING
+    events.connect(SIG_DEBOUNCED, onDebounced);
+    events.setDebounce(SIG_DEBOUNCED, 30);
     debFires = 0;
     uint32_t lastEmit = 0;
     for (uint8_t i = 0; i < 5; i++) {               // a "bouncing" input: 5 events, 5 ms apart
-        ss.emit(SIG_DEBOUNCED);
+        events.emit(SIG_DEBOUNCED);
         lastEmit = millis();
         runFor(5);
     }
@@ -145,10 +145,10 @@ volatile uint32_t isrCalls, isrAccepted;
 uint32_t edgeDelivered, edgeLast, mainDelivered, mainLast;
 uint16_t edgeOutOfOrder, mainOutOfOrder;
 
-void SS_ISR_ATTR onPinChange() {
+void PE_ISR_ATTR onPinChange() {
     uint32_t n = isrCalls + 1;                   // no ++ on volatile: deprecated in newer C++
     isrCalls = n;
-    if (ss.emitFromISR(SIG_EDGE, Arg::Uint(n))) isrAccepted = isrAccepted + 1;
+    if (events.emitFromISR(SIG_EDGE, Arg::Uint(n))) isrAccepted = isrAccepted + 1;
 }
 void onEdge(Arg a) { if (a.u <= edgeLast) edgeOutOfOrder++; edgeLast = a.u; edgeDelivered++; }
 void onMain(Arg a) { if (a.u <= mainLast) mainOutOfOrder++; mainLast = a.u; mainDelivered++; }
@@ -175,30 +175,30 @@ void testInterrupts() {
 #endif
         return;
     }
-    ss.connect(SIG_EDGE, onEdge);
-    ss.connect(SIG_MAIN, onMain);
+    events.connect(SIG_EDGE, onEdge);
+    events.connect(SIG_MAIN, onMain);
     edgeDelivered = edgeLast = mainDelivered = mainLast = 0;
     edgeOutOfOrder = mainOutOfOrder = 0;
     isrCalls = isrAccepted = 0;
-    uint16_t droppedBefore = ss.droppedEvents();
+    uint16_t droppedBefore = events.droppedEvents();
     uint32_t mainSent = 0, mainAccepted = 0;
 
     attachInterrupt(digitalPinToInterrupt(IRQ_PIN), onPinChange, CHANGE);
     analogWrite(PWM_PIN, 128);                       // edges now come from the PWM hardware
     uint32_t start = millis();
     while (millis() - start < 3000) {                // main loop hammers the same queue
-        if (ss.emit(SIG_MAIN, Arg::Uint(++mainSent))) mainAccepted++;
-        ss.update();
+        if (events.emit(SIG_MAIN, Arg::Uint(++mainSent))) mainAccepted++;
+        events.update();
         yield();
     }
     analogWrite(PWM_PIN, 0);
     detachInterrupt(digitalPinToInterrupt(IRQ_PIN));
-    while (ss.queuedEvents()) ss.update();
+    while (events.queuedEvents()) events.update();
 
     noInterrupts();
     uint32_t calls = isrCalls, accepted = isrAccepted;
     interrupts();
-    uint32_t dropped = (uint16_t)(ss.droppedEvents() - droppedBefore);
+    uint32_t dropped = (uint16_t)(events.droppedEvents() - droppedBefore);
     uint32_t expectedDrops = (calls - accepted) + (mainSent - mainAccepted);
 
     info(F("interrupts in 3 s"), (long)calls);
@@ -224,7 +224,7 @@ void onOtherCore(Arg a) { if (a.u <= otherLast) otherOutOfOrder++; otherLast = a
 void otherCoreEmits() {
     for (uint32_t n = 1; n <= OTHER_CORE_EVENTS; n++) {
         otherSent = n;
-        if (ss.emitFromISR(SIG_OTHER_CORE, Arg::Uint(n))) otherAccepted = otherAccepted + 1;
+        if (events.emitFromISR(SIG_OTHER_CORE, Arg::Uint(n))) otherAccepted = otherAccepted + 1;
 #if defined(ESP32)
         if ((n & 255) == 0) vTaskDelay(1);    // let that core's idle task run, or its watchdog fires
 #endif
@@ -242,29 +242,29 @@ void loop1() { if (otherGo && !otherDone) otherCoreEmits(); }
 
 void testOtherCore() {
 #if defined(SELFTEST_OTHER_CORE)
-    ss.connect(SIG_OTHER_CORE, onOtherCore);
-    ss.disconnect(SIG_MAIN);                      // the interrupt test may have connected it already
-    ss.connect(SIG_MAIN, onMain);
+    events.connect(SIG_OTHER_CORE, onOtherCore);
+    events.disconnect(SIG_MAIN);                      // the interrupt test may have connected it already
+    events.connect(SIG_MAIN, onMain);
     otherDelivered = otherLast = 0; otherOutOfOrder = 0;
     mainDelivered = mainLast = 0; mainOutOfOrder = 0;
     otherSent = otherAccepted = 0;
-    uint16_t droppedBefore = ss.droppedEvents();
+    uint16_t droppedBefore = events.droppedEvents();
     uint32_t mainSent = 0, mainAccepted = 0;
 #if defined(ESP32)
-    xTaskCreatePinnedToCore(otherCoreTask, "ss-other", 4096, nullptr, 1, nullptr, 0);  // loop() runs on core 1
+    xTaskCreatePinnedToCore(otherCoreTask, "events-other", 4096, nullptr, 1, nullptr, 0);  // loop() runs on core 1
 #else
     otherGo = true;
 #endif
     uint32_t start = millis();
     while (!otherDone && millis() - start < 10000) {
-        if (mainSent < OTHER_CORE_EVENTS && ss.emit(SIG_MAIN, Arg::Uint(mainSent + 1))) mainAccepted++;
+        if (mainSent < OTHER_CORE_EVENTS && events.emit(SIG_MAIN, Arg::Uint(mainSent + 1))) mainAccepted++;
         if (mainSent < OTHER_CORE_EVENTS) mainSent++;
-        ss.update();
+        events.update();
         yield();
     }
-    while (ss.queuedEvents()) ss.update();
+    while (events.queuedEvents()) events.update();
     uint32_t sent = otherSent, accepted = otherAccepted;
-    uint32_t dropped = (uint16_t)(ss.droppedEvents() - droppedBefore);
+    uint32_t dropped = (uint16_t)(events.droppedEvents() - droppedBefore);
 
     info(F("events sent from the other core"), (long)sent);
     report(otherDone && sent == OTHER_CORE_EVENTS, F("the other core finished"), (long)sent);
@@ -277,13 +277,13 @@ void testOtherCore() {
 
 // ---------- info only ----------
 void printInfo() {
-    info(F("sizeof(SignalSlot) bytes"), (long)sizeof(SignalSlot));
-    uint32_t ram = SignalSlot::getFreeRAM();
+    info(F("sizeof(PulseEvents) bytes"), (long)sizeof(PulseEvents));
+    uint32_t ram = PulseEvents::getFreeRAM();
     if (ram) info(F("free RAM bytes"), (long)ram);
     uint32_t start = millis(), count = 0;
     while (millis() - start < 200) {                 // emit + dispatch throughput
-        ss.emit(SIG_ORDER, Arg::Uint(count++));
-        ss.update();
+        events.emit(SIG_ORDER, Arg::Uint(count++));
+        events.update();
     }
     info(F("events per second"), (long)(count * 5));
 }
@@ -292,7 +292,7 @@ void setup() {
     Serial.begin(115200);
     while (!Serial && millis() < 3000) {}            // boards with native USB
     delay(500);
-    Serial.println(F("SignalSlot self-test"));
+    Serial.println(F("PulseEvents self-test"));
 
     testSchedule();
     testOrder();

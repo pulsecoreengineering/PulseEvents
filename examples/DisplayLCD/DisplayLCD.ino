@@ -29,7 +29,7 @@
  */
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 #if defined(ESP32)
 const uint8_t ENC_CLK = 18, ENC_DT = 19;
@@ -41,9 +41,9 @@ const uint8_t ENC_CLK = 2, ENC_DT = 3;
 const float VREF_MV = 5000;              // 3300 on a 3.3 V board
 
 enum Sig : SignalId { SIG_READ, SIG_TURN, SIG_UP, SIG_DOWN, SIG_REDRAW, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows: raise PE_MAX_SIGNALS (see Settings in the README)");
 
-SignalSlot ss;
+PulseEvents events;
 LiquidCrystal_I2C lcd(0x27, 16, 2);      // I2C address, 16 columns, 2 lines
 
 // What the screen shows. Slots change these; only redraw() talks to the LCD.
@@ -59,7 +59,7 @@ void changed(uint8_t lines) {            // call after changing anything shown
   dirty |= lines;
   if (!redrawWaiting) {                  // one redraw, 100 ms after the first change
     redrawWaiting = true;
-    ss.after(100, SIG_REDRAW);
+    events.after(100, SIG_REDRAW);
   }
 }
 
@@ -113,19 +113,19 @@ void setup() {
   Serial.begin(115200);
   lcd.init();
   lcd.backlight();
-  ss.connect(SIG_READ, readSensor);
-  ss.connect(SIG_TURN, onTurn);
-  ss.connect(SIG_UP, onUp);
-  ss.connect(SIG_DOWN, onDown);
-  ss.connect(SIG_REDRAW, redraw);
-  ss.every(1000, SIG_READ);              // read the sensor once a second
-  ss.addEncoder(ENC_CLK, ENC_DT, SIG_TURN);
-  ss.onKey(Serial, '+', SIG_UP);
-  ss.onKey(Serial, '-', SIG_DOWN);
+  events.connect(SIG_READ, readSensor);
+  events.connect(SIG_TURN, onTurn);
+  events.connect(SIG_UP, onUp);
+  events.connect(SIG_DOWN, onDown);
+  events.connect(SIG_REDRAW, redraw);
+  events.every(1000, SIG_READ);              // read the sensor once a second
+  events.addEncoder(ENC_CLK, ENC_DT, SIG_TURN);
+  events.onKey(Serial, '+', SIG_UP);
+  events.onKey(Serial, '-', SIG_DOWN);
   readSensor();
   changed(LINE_TEMP | LINE_SET);         // draw the whole screen once
 }
 
 void loop() {
-  ss.update();
+  events.update();
 }

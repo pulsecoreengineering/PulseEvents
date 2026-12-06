@@ -16,7 +16,7 @@
  * pin 18, on an ESP8266 pin 14). Without one, type p and press Enter for a
  * pulse. Open the Serial Monitor at 115200 baud.
  */
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 #if defined(ESP32)
 const uint8_t PULSE_PIN = 18;
@@ -27,7 +27,7 @@ const uint8_t PULSE_PIN = 2;
 #endif
 
 enum Sig : SignalId { SIG_PULSE, SIG_REPORT, SIG_KEY, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows: raise PE_MAX_SIGNALS (see Settings in the README)");
 
 struct Pulse {
   uint16_t number;
@@ -39,14 +39,14 @@ struct Rate {
   uint32_t gapUs;                        // time between the last two pulses
 };
 
-SignalSlot ss;
-SSChannel<Pulse, 8> pulses;              // up to 8 records waiting
-SSMailbox<Rate> rate;                    // only the newest value
+PulseEvents events;
+PEChannel<Pulse, 8> pulses;              // up to 8 records waiting
+PEMailbox<Rate> rate;                    // only the newest value
 
 uint16_t pulseCount = 0;                 // used by recordPulse() only
 uint32_t lastPulseUs = 0;
 
-void SS_ISR_ATTR recordPulse() {         // SS_ISR_ATTR: IRAM on ESP32/ESP8266, empty elsewhere
+void PE_ISR_ATTR recordPulse() {         // PE_ISR_ATTR: IRAM on ESP32/ESP8266, empty elsewhere
   uint32_t now = micros();
   pulseCount++;
   Pulse p = { pulseCount, now };
@@ -54,7 +54,7 @@ void SS_ISR_ATTR recordPulse() {         // SS_ISR_ATTR: IRAM on ESP32/ESP8266, 
   Rate r = { pulseCount, now - lastPulseUs };
   rate.write(r);
   lastPulseUs = now;
-  ss.emitFromISR(SIG_PULSE);
+  events.emitFromISR(SIG_PULSE);
 }
 
 void onPulse() {
@@ -94,16 +94,16 @@ void onKey() {                           // p: the same as a pulse on the pin
 void setup() {
   Serial.begin(115200);
   pinMode(PULSE_PIN, INPUT_PULLUP);
-  ss.connect(SIG_PULSE, onPulse);
-  ss.connect(SIG_REPORT, onReport);
-  ss.connect(SIG_KEY, onKey);
-  ss.setLatestOnly(SIG_PULSE);           // a burst of pulses waits as one event
-  ss.every(1000, SIG_REPORT);
-  ss.onKey(Serial, 'p', SIG_KEY);
+  events.connect(SIG_PULSE, onPulse);
+  events.connect(SIG_REPORT, onReport);
+  events.connect(SIG_KEY, onKey);
+  events.setLatestOnly(SIG_PULSE);           // a burst of pulses waits as one event
+  events.every(1000, SIG_REPORT);
+  events.onKey(Serial, 'p', SIG_KEY);
   attachInterrupt(digitalPinToInterrupt(PULSE_PIN), recordPulse, FALLING);
   Serial.println(F("Waiting for pulses on the pin, or type p."));
 }
 
 void loop() {
-  ss.update();
+  events.update();
 }

@@ -20,7 +20,7 @@
  * README to turn them on. They are on for the Mega, Nano Every and 32-bit
  * boards.
  */
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 #if defined(ESP32)
 const uint8_t STOP_PIN = 18;
@@ -31,13 +31,13 @@ const uint8_t STOP_PIN = 2;
 #endif
 
 enum Sig : SignalId { SIG_GO, SIG_MOVE, SIG_STOP, SIG_RESET, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows: raise PE_MAX_SIGNALS (see Settings in the README)");
 
-SignalSlot ss;
+PulseEvents events;
 bool stopped = false;
 
-void SS_ISR_ATTR stopPressed() {         // SS_ISR_ATTR: IRAM on ESP32/ESP8266, empty elsewhere
-  ss.emitFromISR(SIG_STOP);
+void PE_ISR_ATTR stopPressed() {         // PE_ISR_ATTR: IRAM on ESP32/ESP8266, empty elsewhere
+  events.emitFromISR(SIG_STOP);
 }
 
 void onGo() {
@@ -46,7 +46,7 @@ void onGo() {
     return;
   }
   Serial.println(F("Job started: 5 moves"));
-  for (int i = 1; i <= 5; i++) ss.emit(SIG_MOVE, Arg::Int(i));   // they wait in the queue
+  for (int i = 1; i <= 5; i++) events.emit(SIG_MOVE, Arg::Int(i));   // they wait in the queue
 }
 
 void onMove(Arg a) {
@@ -75,24 +75,24 @@ void onReset() {
 void setup() {
   Serial.begin(115200);
   pinMode(STOP_PIN, INPUT_PULLUP);
-  ss.connect(SIG_GO, onGo);
-  ss.connect(SIG_MOVE, onMove);
-  ss.connect(SIG_STOP, onStop);
-  ss.connect(SIG_RESET, onReset);
+  events.connect(SIG_GO, onGo);
+  events.connect(SIG_MOVE, onMove);
+  events.connect(SIG_STOP, onStop);
+  events.connect(SIG_RESET, onReset);
 
-#if SS_ENABLE_URGENT
-  ss.setUrgent(SIG_STOP);                // handled before every normal event waiting
+#if PE_ENABLE_URGENT
+  events.setUrgent(SIG_STOP);                // handled before every normal event waiting
 #else
   Serial.println(F("Urgent signals are turned off on this board: the stop waits behind the moves."));
 #endif
-  ss.setLatestOnly(SIG_STOP);            // a bouncing contact queues it only once
+  events.setLatestOnly(SIG_STOP);            // a bouncing contact queues it only once
 
-  ss.onKey(Serial, 'g', SIG_GO);
-  ss.onKey(Serial, 'r', SIG_RESET);
+  events.onKey(Serial, 'g', SIG_GO);
+  events.onKey(Serial, 'r', SIG_RESET);
   attachInterrupt(digitalPinToInterrupt(STOP_PIN), stopPressed, FALLING);
   Serial.println(F("Type g to start a job, then press the stop button."));
 }
 
 void loop() {
-  ss.update();
+  events.update();
 }

@@ -10,7 +10,7 @@
  * that wobbles near one level does not make the LED flicker. Open the Serial
  * Monitor at 115200 baud to see the reading each time it moves by 20 or more.
  */
-#include <SignalSlot.h>
+#include <PulseEvents.h>
 
 #ifdef LED_BUILTIN
 const uint8_t LED_PIN = LED_BUILTIN;
@@ -20,9 +20,9 @@ const uint8_t LED_PIN = 13;              // this board has no LED_BUILTIN: use y
 const uint8_t KNOB_PIN = A0;
 
 enum Sig : SignalId { SIG_HIGH, SIG_LOW, SIG_KNOB, SIG_COUNT };
-static_assert(SIG_COUNT <= SS_MAX_SIGNALS, "more signals than this board allows: raise SS_MAX_SIGNALS (see Settings in the README)");
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows: raise PE_MAX_SIGNALS (see Settings in the README)");
 
-SignalSlot ss;
+PulseEvents events;
 
 // Each event carries the reading, 0 to 1023.
 void onHigh(Arg reading) {
@@ -50,13 +50,13 @@ void setup() {
   analogReadResolution(10);              // 0..1023 like an Uno (the ESP32 reads 0..4095 by default)
 #endif
   pinMode(LED_PIN, OUTPUT);
-  ss.connect(SIG_HIGH, onHigh);
-  ss.connect(SIG_LOW, onLow);
-  ss.connect(SIG_KNOB, onKnob);
-  ss.watchAnalog(KNOB_PIN, SIG_HIGH, 768, SIG_LOW, 512);   // on above 768, off below 512
-  ss.trackAnalog(KNOB_PIN, SIG_KNOB, 20);                  // report moves of 20 or more
+  events.connect(SIG_HIGH, onHigh);
+  events.connect(SIG_LOW, onLow);
+  events.connect(SIG_KNOB, onKnob);
+  events.watchAnalog(KNOB_PIN, SIG_HIGH, 768, SIG_LOW, 512);   // on above 768, off below 512
+  events.trackAnalog(KNOB_PIN, SIG_KNOB, 20);                  // report moves of 20 or more
 }
 
 void loop() {
-  ss.update();                           // the pin is read here, every 10 ms
+  events.update();                           // the pin is read here, every 10 ms
 }

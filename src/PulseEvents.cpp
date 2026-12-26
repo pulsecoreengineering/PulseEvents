@@ -1347,36 +1347,88 @@ void PulseEvents::serviceKeys(uint32_t) {
 #endif
 
 #if PE_ENABLE_KEYPADS
-bool PulseEvents::addKeypad(const uint8_t* rowPins, uint8_t rows, const uint8_t* colPins, uint8_t cols,
-                           const char* keyMap, SignalRef onPress, SignalRef onRelease) {
+// Checks the signals and the key list, and takes a free keypad. count: the keys
+// it has, 1 to 32; keyMap must list at least that many.
+PulseEvents::Keypad* PulseEvents::newKeypad(const char* keyMap, uint8_t count, SignalRef onPress,
+                                            SignalRef onRelease, SignalRef onHold) {
     if (onPress >= PE_MAX_SIGNALS || (onRelease != PE_NONE && onRelease >= PE_MAX_SIGNALS) ||
-        !rowPins || !colPins || !keyMap || rows == 0 || cols == 0 || (uint16_t)(rows * cols) > 32 ||
-        strlen(keyMap) < (size_t)(rows * cols)) {
+        (onHold != PE_NONE && onHold >= PE_MAX_SIGNALS) ||
+        !keyMap || count == 0 || count > 32 || strlen(keyMap) < count) {
+        diag(PE_DIAG_BAD_SIGNAL, onPress, 0);
+        return nullptr;
+    }
+    if (keypadCount >= PE_MAX_KEYPADS) { diag(PE_DIAG_POOL_FULL, onPress, 0); return nullptr; }
+    timingDefaults();
+    Keypad& k = keypads[keypadCount++];
+    k = Keypad();
+    k.keys      = keyMap;
+    k.held      = KP_NONE;
+    k.press     = onPress;
+    k.release   = onRelease;
+    k.hold      = onHold;
+    keypadPoll  = &PulseEvents::pollKeypads;
+    if (onHold != PE_NONE) keypadHoldFn = &PulseEvents::holdKeypad;
+    return &k;
+}
+
+bool PulseEvents::addKeypad(const uint8_t* rowPins, uint8_t rows, const uint8_t* colPins, uint8_t cols,
+                           const char* keyMap, SignalRef onPress, SignalRef onRelease, SignalRef onHold) {
+    uint16_t count = (uint16_t)(rows * cols);
+    if (!rowPins || !colPins || rows == 0 || cols == 0 || count > 32) {
         diag(PE_DIAG_BAD_SIGNAL, onPress, 0);
         return false;
     }
-    if (keypadCount >= PE_MAX_KEYPADS) { diag(PE_DIAG_POOL_FULL, onPress, 0); return false; }
-    timingDefaults();
-    Keypad& k = keypads[keypadCount++];
-    k.rowPins   = rowPins;
-    k.colPins   = colPins;
-    k.keys      = keyMap;
-    k.raw       = 0;
-    k.stable    = 0;
-    k.changedAt = 0;
-    k.rows      = rows;
-    k.cols      = cols;
-    k.press     = onPress;
-    k.release   = onRelease;
+    Keypad* k = newKeypad(keyMap, (uint8_t)count, onPress, onRelease, onHold);
+    if (!k) return false;
+    k->rowPins = rowPins;
+    k->colPins = colPins;
+    k->rows    = rows;
+    k->cols    = cols;
     for (uint8_t r = 0; r < rows; r++) setPinMode(rowPins[r], INPUT_PULLUP);
     for (uint8_t c = 0; c < cols; c++) pinMode(colPins[c], INPUT);   // not driven until scanned
-    keypadPoll = &PulseEvents::pollKeypads;
     return true;
 }
 
-// Drives one column LOW at a time and reads the rows: a key that is down joins
-// its row to that column. Bit r * cols + c is the key in row r, column c.
+bool PulseEvents::addAnalogKeypad(uint8_t pin, const char* keyMap, const uint16_t* levels, uint16_t noKeyLevel,
+                                 SignalRef onPress, SignalRef onRelease, SignalRef onHold) {
+    size_t count = keyMap ? strlen(keyMap) : 0;
+    if (!levels || count > 32) { diag(PE_DIAG_BAD_SIGNAL, onPress, 0); return false; }
+    Keypad* k = newKeypad(keyMap, (uint8_t)count, onPress, onRelease, onHold);
+    if (!k) return false;
+    k->levels = levels;
+    k->noKey   = noKeyLevel;
+    k->rows    = pin;
+    k->cols    = (uint8_t)count;
+    k->flags   = KP_ANALOG;
+    return true;
+}
+
+bool PulseEvents::setKeypadRepeat(SignalRef onPress, const char* repeatKeys) {
+    bool found = false;
+    for (uint8_t i = 0; i < keypadCount; i++) {
+        if (keypads[i].press != onPress) continue;
+        keypads[i].repeat = repeatKeys;
+        found = true;
+        if (repeatKeys) keypadHoldFn = &PulseEvents::holdKeypad;
+    }
+    return found;
+}
+
+// Bit b is the key keys[b]. A row-and-column keypad drives one column LOW at a
+// time and reads the rows: a key that is down joins its row to that column, and
+// bit r * cols + c is the key in row r, column c. A one-pin keypad reads its pin
+// and takes the level nearest to the reading: one key, or none.
 uint32_t PulseEvents::scanKeypad(const Keypad& k) {
+    if (k.flags & KP_ANALOG) {
+        uint16_t v = (uint16_t)readAnalog(k.rows);
+        uint16_t best = (uint16_t)(v > k.noKey ? v - k.noKey : k.noKey - v);
+        uint32_t down = 0;
+        for (uint8_t b = 0; b < k.cols; b++) {
+            uint16_t d = (uint16_t)(v > k.levels[b] ? v - k.levels[b] : k.levels[b] - v);
+            if (d < best) { best = d; down = (uint32_t)1 << b; }
+        }
+        return down;
+    }
     uint32_t down = 0;
     for (uint8_t c = 0; c < k.cols; c++) {
         uint8_t pin = k.colPins[c];
@@ -1391,6 +1443,24 @@ uint32_t PulseEvents::scanKeypad(const Keypad& k) {
     return down;
 }
 
+// The key pressed last, while it stays down: a repeat key fires onPress again
+// after the repeat times, any other key fires onHold once after the long press.
+void PulseEvents::keypadHold(Keypad& k, uint16_t t) {
+    if (k.held == KP_NONE) return;
+    uint16_t since = (uint16_t)(t - k.heldAt);
+    char key = k.keys[k.held];
+    if (k.repeat && strchr(k.repeat, key)) {
+        uint16_t wait = (k.flags & KP_REPEATING) ? repeatEveryMs : repeatFirstMs;
+        if (repeatEveryMs == 0 || since < wait) return;
+        k.heldAt = t;
+        k.flags |= KP_REPEATING;
+        if (!enqueue(k.press, Arg::Int((unsigned char)key), 0)) diag(PE_DIAG_QUEUE_FULL, k.press, 0);
+    } else if (k.hold != PE_NONE && !(k.flags & KP_HOLD_SENT) && since >= longPressMs) {
+        k.flags |= KP_HOLD_SENT;
+        if (!enqueue(k.hold, Arg::Int((unsigned char)key), 0)) diag(PE_DIAG_QUEUE_FULL, k.hold, 0);
+    }
+}
+
 // A change is reported once the keys have read the same for the debounce time.
 void PulseEvents::serviceKeypads(uint32_t now) {
     uint16_t t = (uint16_t)now;
@@ -1399,16 +1469,23 @@ void PulseEvents::serviceKeypads(uint32_t now) {
     for (uint8_t i = 0; i < keypadCount; i++) {
         Keypad& k = keypads[i];
         uint32_t down = scanKeypad(k);
-        if (down != k.raw) { k.raw = down; k.changedAt = t; continue; }          // still settling
-        if (down == k.stable || (uint16_t)(t - k.changedAt) < debounceMs) continue;
-        uint32_t changed = down ^ k.stable;
-        k.stable = down;
-        for (uint8_t b = 0; b < k.rows * k.cols; b++) {
-            if (!((changed >> b) & 1)) continue;
-            SignalId sig = ((down >> b) & 1) ? k.press : k.release;
-            if (sig == PE_NONE) continue;
-            if (!enqueue(sig, Arg::Int((unsigned char)k.keys[b]), 0)) diag(PE_DIAG_QUEUE_FULL, sig, 0);
+        if (down != k.raw) { k.raw = down; k.changedAt = t; }                       // still settling
+        else if (down != k.stable && (uint16_t)(t - k.changedAt) >= debounceMs) {
+            uint32_t changed = down ^ k.stable;
+            k.stable = down;
+            uint8_t count = (k.flags & KP_ANALOG) ? k.cols : (uint8_t)(k.rows * k.cols);
+            for (uint8_t b = 0; b < count; b++) {
+                if (!((changed >> b) & 1)) continue;
+                bool pressed = (down >> b) & 1;
+                if (pressed) { k.held = b; k.heldAt = t; k.flags &= KP_ANALOG; }
+                else if (k.held == b) k.held = KP_NONE;
+                SignalId sig = pressed ? k.press : k.release;
+                if (sig == PE_NONE) continue;
+                if (!enqueue(sig, Arg::Int((unsigned char)k.keys[b]), 0)) diag(PE_DIAG_QUEUE_FULL, sig, 0);
+            }
+            continue;
         }
+        if (keypadHoldFn) keypadHoldFn(*this, k, t);
     }
 }
 #endif

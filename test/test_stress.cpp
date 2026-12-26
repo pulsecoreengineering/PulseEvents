@@ -203,6 +203,7 @@ void run_stress_tests() {
     for (int seed = 1; seed <= seeds; seed++) {
         rngState = (uint32_t)seed * 2654435761u;
         PulseEvents bus; S = &bus; quiet = false; fires = 0; g_millis = 0;
+        for (int i = 0; i < 8; i++) g_pinLevel[i] = HIGH;  // the same start whatever ran before
         for (int i = 0; i < 8; i++) { handles[i] = PE_INVALID_HANDLE; slotHandles[i] = PE_NO_SLOT; }
         for (int step = 0; step < steps; step++) {
             act(false);
@@ -230,6 +231,11 @@ void run_stress_tests() {
         quiet = true;
         Serial.in.clear();
         bus.emit(0);
+        // let go of every button and key: a repeat button held down keeps the queue full by design
+        for (int i = 0; i < 8; i++) g_pinLevel[i] = HIGH;
+#if PE_ENABLE_KEYPADS
+        mockKeyCount() = 0;
+#endif
         for (int round = 0; round < 500 && bus.queuedEvents(); round++) {
 #if PE_ENABLE_SCHEDULING
             for (int id = 0; id < PE_MAX_SIGNALS; id++) bus.cancelAll((SignalId)id);

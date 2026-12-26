@@ -12,7 +12,7 @@ and off-delay timers of a PLC, commands typed into the Serial Monitor, and an em
 goes ahead of everything else.
 
 It never uses `new` or `malloc`, and it fits on an Arduino Uno: with the default settings it
-takes 559 bytes of RAM, and from about 3.1 KB of flash for a small sketch to 9.6 KB when every
+takes 568 bytes of RAM, and from about 3.1 KB of flash for a small sketch to 10.5 KB when every
 default feature is in use.
 
 ## Status
@@ -737,8 +737,67 @@ before it counts.
 The pin arrays must stay in memory, so make them global. The row pins get their pull-ups
 switched on, and the columns are driven LOW one at a time, so they must be the board's own
 pins; rows can also be read through `setPinReader()`. A keypad has up to 32 keys. Keypads are on
-for every board except chips with 1 KB of RAM or less, and each takes 25 bytes on an Uno. The
+for every board except chips with 1 KB of RAM or less, and each takes 34 bytes on an Uno. The
 Keypad example asks for a code to unlock.
+
+Keys can be held, like buttons. A third signal fires once when a key is still down after the
+long-press time (`setButtonTiming()`, 800 ms), carrying the key, as in
+`addKeypad(ROW_PINS, 4, COL_PINS, 4, keys, SIG_KEY, PE_NONE, SIG_HOLD)`. `setKeypadRepeat(SIG_KEY,
+"AB")` makes A and B fire their press signal again and again while held, like `addRepeatButton()`
+(after 500 ms, then every 150 ms, see `setRepeatTiming()`), for up and down keys. A key that repeats
+does not fire the hold signal. Hold and repeat follow the key pressed last.
+
+#### A keypad on one analog pin
+
+A keypad can also take a single analog pin. Resistors between its rows and between its columns
+make a divider, so each key gives the pin its own reading, and `addAnalogKeypad()` turns the
+reading back into the key. You give the keys, the reading of each and the reading with no key
+down:
+
+```cpp
+#include <PulseEvents.h>
+
+enum Sig : SignalId { SIG_KEY, SIG_HOLD, SIG_COUNT };
+static_assert(SIG_COUNT <= PE_MAX_SIGNALS, "more signals than this board allows");
+
+// 5V to row 1, 4.7k between the rows, 1k between the columns,
+// column 4 to A0 and 10k from A0 to GND
+const uint16_t LEVELS[16] = { 787, 852, 930, 1023,  578, 613, 652, 696,
+                              457, 478, 501, 527,   377, 392, 408, 424 };
+
+PulseEvents events;
+
+void onKeyPress(Arg a) {
+  Serial.print("key ");
+  Serial.println((char)a.i);
+}
+
+void onKeyHold(Arg a) {
+  Serial.print("held ");
+  Serial.println((char)a.i);
+}
+
+void setup() {
+  Serial.begin(115200);
+  events.connect(SIG_KEY, onKeyPress);
+  events.connect(SIG_HOLD, onKeyHold);
+  events.addAnalogKeypad(A0, "123A456B789C*0#D", LEVELS, 0, SIG_KEY, PE_NONE, SIG_HOLD);
+  events.setKeypadRepeat(SIG_KEY, "AB");   // A and B repeat while held
+}
+
+void loop() {
+  events.update();                         // the pin is read here, every 5 ms
+}
+```
+
+A reading counts as the key with the nearest level, and it must stay on that key for the debounce
+time, so a key that is still being pressed is not taken for another. The levels above are for
+those resistors on a 5 V board; resistors are never exact, so measure yours: `trackAnalog(A0,
+SIG_READING, 5)` prints each key's reading as you press it. With a pull-up instead of a
+pull-down, no key reads the analog maximum (1023 on an Uno), so pass that as the no-key level. Only
+one key at a time: two keys pressed together give a reading of their own. Press, release, hold
+and repeat work as on a row and column keypad. The AnalogKeypad example sets a number with
+repeating up and down keys and saves it when you hold D.
 
 ### 10. Keys from the Serial Monitor
 
@@ -1653,8 +1712,8 @@ that interrupt. `update()` runs straight after waking, so the event is handled.
 The examples follow the steps above. Open them under **File > Examples > PulseEvents**. Most need
 no wiring: you type a letter in the Serial Monitor (115200 baud) to make things happen. Buttons
 needs a push button, Analog and Sensor a knob (potentiometer), DHT22 and SHT31 their sensor,
-Expander a PCF8574 module, DisplayLCD and DisplayOLED their display, and Keypad a keypad
-(or keys typed in the Serial Monitor).
+Expander a PCF8574 module, DisplayLCD and DisplayOLED their display, and Keypad and
+AnalogKeypad a keypad (or keys typed in the Serial Monitor).
 
 | Example | What it shows |
 |---|---|
@@ -1669,6 +1728,7 @@ Expander a PCF8574 module, DisplayLCD and DisplayOLED their display, and Keypad 
 | DisplayLCD | A thermostat on a 16x2 I2C LCD, redrawn only when something changed. Needs "LiquidCrystal I2C". |
 | DisplayOLED | A knob as a number and a bar on an SSD1306 OLED, at most 10 redraws a second. Needs "Adafruit SSD1306". |
 | Keypad | A code entered on a 4x4 keypad, or in the Serial Monitor, to unlock. |
+| AnalogKeypad | A 4x4 keypad on one analog pin: up and down keys that repeat, and a key to hold. |
 | Commands | A serial console: commands with numbers, help, and unknown commands. Off on the Uno. |
 | Sensor | A reading on a timer, passed on only when it changes, and how long ago it changed. |
 | DHT22 | A slow, blocking sensor read kept in one slot on a timer, its values as events, and a watchdog for a dead sensor. Needs the Adafruit "DHT sensor library". |
@@ -1862,9 +1922,9 @@ PulseEvents picks its sizes from the board, so most sketches need no settings at
 
 | Preset | Chosen for | Signals | Slots | Queue | Schedules | Watchdogs | Inputs | Keys | RAM | Flash |
 |---|---|---|---|---|---|---|---|---|---|---|
-| TINY | AVR with up to 2.5 KB RAM: Uno, Nano, Pro Mini, Leonardo, ATtiny | 8 | 12 | 6 | 4 | 2 | 3 | 4 | 559 B | 9.6 KB |
-| SMALL | AVR with up to 8 KB RAM: Mega 2560, Nano Every | 16 | 32 | 16 | 8 | 4 | 4 | 8 | 1,696 B | 13.3 KB |
-| LARGE | ESP32, ESP8266, Pico, STM32 and other 32-bit boards, bigger AVR | 32 | 64 | 32 | 16 | 8 | 8 | 16 | 4,612 B on Cortex-M | not measured |
+| TINY | AVR with up to 2.5 KB RAM: Uno, Nano, Pro Mini, Leonardo, ATtiny | 8 | 12 | 6 | 4 | 2 | 3 | 4 | 568 B | 10.5 KB |
+| SMALL | AVR with up to 8 KB RAM: Mega 2560, Nano Every | 16 | 32 | 16 | 8 | 4 | 4 | 8 | 1,705 B | 14.3 KB |
+| LARGE | ESP32, ESP8266, Pico, STM32 and other 32-bit boards, bigger AVR | 32 | 64 | 32 | 16 | 8 | 8 | 16 | 4,632 B on Cortex-M | not measured |
 
 RAM is the size of the `PulseEvents` object. Flash is for a small test program that uses every
 feature of the preset, every kind of input included, built the way the Arduino IDE builds it
@@ -1891,7 +1951,7 @@ each feature costs this much RAM:
 | Throttle and condition | 80 B | yes |
 | Watchdogs | 25 B | yes |
 | Inputs: buttons, pins, analog pins, encoders, keys | 79 B | yes |
-| Keypads | 25 B | yes |
+| Keypads | 34 B | yes |
 | Trace | 4 B | yes |
 | Last fired: `msSince`, `lastValue`, changes only | 66 B, 26 B with the throttle on | yes |
 | Chains | 23 B | no |
@@ -2045,7 +2105,8 @@ The settings file avoids that problem because the sketch and the library both re
 - A command line can be up to 64 characters on SMALL and 96 on LARGE (`PE_COMMAND_LINE`, at most
   250). Commands and `onKey()` read from the same stream.
 - A channel holds up to 255 values, and a value in a channel or mailbox can be up to 255 bytes.
-- A keypad has up to 32 keys, and its column pins must be the board's own. PLC timer times can be
+- A keypad has up to 32 keys, and its column pins must be the board's own. A one-pin keypad
+  reads one key at a time. Hold and repeat follow one key at a time. PLC timer times can be
   up to about 24 days.
 
 ## Reference
@@ -2066,7 +2127,7 @@ The settings file avoids that problem because the sketch and the library both re
 | Watchdogs | `addWatchdog`, `armWatchdog`, `disarmWatchdog`, `isWatchdogArmed` |
 | Inputs | `addButton`, `addRepeatButton`, `watchPin`, `setButtonTiming`, `setRepeatTiming`, `setPressedLevel`, `watchAnalog`, `trackAnalog`, `addEncoder`, `onKey`, `setPinReader`, `setAnalogReader` |
 | Commands | `onCommand`, `onUnknownCommand`, `printCommands`, `argCount`, `argInt`, `argFloat`, `argWord` |
-| Keypads | `addKeypad` |
+| Keypads | `addKeypad`, `addAnalogKeypad`, `setKeypadRepeat` |
 | PLC timers | `onDelay`, `offDelay`, `pulse`, `setPlcInput`, `isPlcOn` |
 | Recording | `startRecording`, `stopRecording`, `clearRecording`, `getRecordingCount`, `isRecording`, `startPlayback`, `startPlaybackScaled`, `stopPlayback`, `isPlaying` |
 | Hooks | `setBeforeHook` (can change the value or block the event), `setAfterHook` |

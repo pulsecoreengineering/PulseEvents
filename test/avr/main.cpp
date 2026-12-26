@@ -14,6 +14,7 @@ HardwareSerial Serial;
 static void a() {}
 #if PE_ENABLE_KEYPADS
 static const uint8_t padRows[4] = { 2, 3, 4, 5 }, padCols[4] = { 6, 7, 8, 9 };
+static const uint16_t padLevels[4] = { 1023, 930, 850, 377 };
 #endif
 #if PE_ENABLE_SEQUENCES
 static void steps(PESequence& q) {
@@ -85,7 +86,9 @@ int main() {
     if (PINB & 2) events.setPlcInput(1, true);
 #endif
 #if PE_ENABLE_KEYPADS
-    events.addKeypad(padRows, 4, padCols, 4, "123A456B789C*0#D", 0, 1);
+    events.addKeypad(padRows, 4, padCols, 4, "123A456B789C*0#D", 0, 1, 2);
+    events.addAnalogKeypad(14, "ABC*", padLevels, 0, 0, 1, 2);
+    events.setKeypadRepeat(0, "AB");
 #endif
 #if SIZE_ALL
 #if PE_ENABLE_INPUTS

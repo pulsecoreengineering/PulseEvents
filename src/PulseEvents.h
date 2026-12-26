@@ -584,8 +584,32 @@ public:
     // setPinReader()); the columns are driven LOW one at a time and must be the
     // board's own pins. Up to 32 keys. Keys pressed together are each reported.
     // Keys use the button debounce time (setButtonTiming, 30 ms by default).
+    // onHold, if given, fires once when a key is still held after the long-press
+    // time (setButtonTiming, 800 ms by default), carrying the key like onPress.
+    // Hold and repeat follow the key pressed last, one key at a time.
     bool addKeypad(const uint8_t* rowPins, uint8_t rows, const uint8_t* colPins, uint8_t cols,
-                   const char* keyMap, SignalRef onPress, SignalRef onRelease = PE_NONE);
+                   const char* keyMap, SignalRef onPress, SignalRef onRelease = PE_NONE,
+                   SignalRef onHold = PE_NONE);
+    // addAnalogKeypad: a keypad on one analog pin, whose keys join resistors
+    // into a divider so each key gives the pin its own reading. keyMap lists the
+    // keys and levels[] the reading of each, in the same order (as many levels
+    // as keys, up to 32); noKeyLevel is the reading with no key down, 0 with a
+    // pull-down and the analog maximum with a pull-up. A reading counts as the
+    // key with the nearest level, so measure the levels on your board, for
+    // example with trackAnalog(). levels must stay, such as a global array. The
+    // pin is read through setAnalogReader() if one is set. One key at a time:
+    // two keys together give a reading of their own. Events, debounce, hold and
+    // repeat work as for addKeypad().
+    bool addAnalogKeypad(uint8_t pin, const char* keyMap, const uint16_t* levels, uint16_t noKeyLevel,
+                         SignalRef onPress, SignalRef onRelease = PE_NONE, SignalRef onHold = PE_NONE);
+    // setKeypadRepeat: the keys listed fire onPress again and again while held,
+    // like addRepeatButton (first after 500 ms, then every 150 ms, see
+    // setRepeatTiming), for + and - or up and down keys: setKeypadRepeat(SIG_KEY,
+    // "AB"). A key that repeats does not fire onHold. The keypad is known by its
+    // onPress signal; every keypad with that signal gets the list. The text must
+    // stay, as keyMap does; nullptr stops the repeats. False if no keypad has
+    // that onPress signal.
+    bool setKeypadRepeat(SignalRef onPress, const char* repeatKeys);
 #endif
 
 #if PE_ENABLE_COMMANDS
@@ -762,9 +786,17 @@ private:
 #endif
 #if PE_ENABLE_KEYPADS
     // raw: the keys down at the last scan, stable: the keys reported down;
-    // changedAt: when raw last changed (low 16 bits of millis)
-    struct Keypad { const uint8_t* rowPins; const uint8_t* colPins; const char* keys; uint32_t raw; uint32_t stable;
-                    uint16_t changedAt; uint8_t rows; uint8_t cols; SignalId press; SignalId release; };
+    // changedAt: when raw last changed (low 16 bits of millis). held: the bit of
+    // the key pressed last while it stays down (KP_NONE: none), heldAt: when it
+    // was pressed or last repeated. A one-pin analog keypad (KP_ANALOG) has its
+    // levels in place of the row pins, its no-key level in place of the column
+    // pins, its pin in rows and its key count in cols.
+    enum { KP_NONE = 0xFF, KP_HOLD_SENT = 1, KP_REPEATING = 2, KP_ANALOG = 4 };
+    struct Keypad { union { const uint8_t* rowPins; const uint16_t* levels; };
+                    union { const uint8_t* colPins; uint16_t noKey; };
+                    const char* keys; const char* repeat; uint32_t raw; uint32_t stable;
+                    uint16_t changedAt; uint16_t heldAt; uint8_t rows; uint8_t cols;
+                    uint8_t held; uint8_t flags; SignalId press; SignalId release; SignalId hold; };
 #endif
 
     template <class T, void (T::*M)(Arg)>
@@ -834,6 +866,9 @@ private:
     uint8_t  keypadCount {};
     uint16_t keypadAt {};                  // when the keypads were last scanned (low 16 bits of millis)
     void   (*keypadPoll)(PulseEvents&, uint32_t) = nullptr;   // set by the first addKeypad()
+    // set once a keypad has a hold signal or repeat keys, so sketches without
+    // them do not link that code
+    void   (*keypadHoldFn)(PulseEvents&, Keypad&, uint16_t) = nullptr;
 #endif
 #if PE_ENABLE_INPUTS
     Input    inputs[PE_MAX_INPUTS] {};
@@ -988,7 +1023,10 @@ private:
     void onFiredPlc(SignalId id, const Arg& arg, uint32_t now);
 #endif
 #if PE_ENABLE_KEYPADS
+    Keypad* newKeypad(const char* keyMap, uint8_t count, SignalRef onPress, SignalRef onRelease, SignalRef onHold);
     uint32_t scanKeypad(const Keypad& k);
+    void keypadHold(Keypad& k, uint16_t t);
+    static void holdKeypad(PulseEvents& s, Keypad& k, uint16_t t) { s.keypadHold(k, t); }
     void serviceKeypads(uint32_t now);
     static void pollKeypads(PulseEvents& s, uint32_t now) { s.serviceKeypads(now); }
 #endif

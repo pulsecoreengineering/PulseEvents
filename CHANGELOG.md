@@ -3,6 +3,17 @@
 Versions follow semantic versioning: a change that can break a working sketch raises the first
 number, new features raise the second, fixes raise the third.
 
+## Unreleased
+
+- Keypad keys can be held: `addKeypad()` takes a third signal that fires once when a key is still
+  down after the long-press time, carrying the key.
+- `setKeypadRepeat()` makes the keys you list fire their press signal again and again while held,
+  like `addRepeatButton()`, for up and down keys.
+- `addAnalogKeypad()` reads a keypad on one analog pin, wired as a resistor ladder: each key's
+  reading is turned back into the key, with the same press, release, hold and repeat events as a
+  row and column keypad. New AnalogKeypad example.
+- Each keypad takes 34 B of RAM on an Uno instead of 25 B, so the default Uno settings take 568 B.
+
 ## 1.0.0
 
 First release.

@@ -1952,6 +1952,117 @@ static void test_keypads() {
 #endif
 }
 
+#if PE_ENABLE_KEYPADS
+static void padHold(Arg a) { padLog += '!'; padLog += (char)a.i; }
+static const uint16_t padLevels[4] = { 1023, 930, 850, 377 };   // A B C *: a pull-down ladder
+#endif
+
+static void test_keypad_hold_and_analog() {
+    printf("keypads: hold, repeat, and one-pin analog keypads\n");
+#if PE_ENABLE_KEYPADS
+    resetGlobals(); padLog.clear();
+    mockKeyCount() = 0;
+    for (uint8_t p = 50; p <= 56; p++) { g_pinLevel[p] = HIGH; g_pinMode[p] = OUTPUT; }
+    PulseEvents events; events.setDiagnosticsCallback(onDiag);
+    events.connect(SIG_A, padPress); events.connect(SIG_B, padRelease); events.connect(SIG_C, padHold);
+    CHECK(events.addKeypad(padRows, 4, padCols, 3, "123456789*0#", SIG_A, SIG_B, SIG_C));
+    mockKeypad(53, 54, true);                                          // * held
+    advance(events, 40); CHECK(padLog == "*");
+    advance(events, 700); CHECK(padLog == "*");                            // not yet 800 ms
+    advance(events, 110); CHECK(padLog == "*!*");
+    advance(events, 2000); CHECK(padLog == "*!*");                         // once only
+    mockKeypad(53, 54, false); advance(events, 50); CHECK(padLog == "*!*^*");
+    padLog.clear();                                                    // a short press: no hold
+    mockKeypad(50, 54, true); advance(events, 300); mockKeypad(50, 54, false); advance(events, 1000);
+    CHECK(padLog == "1^1");
+
+    CHECK(events.setKeypadRepeat(SIG_A, "28"));
+    CHECK(!events.setKeypadRepeat(SIG_D, "28"));                       // no keypad sends SIG_D
+    padLog.clear();
+    mockKeypad(50, 55, true);                                          // 2 repeats, never holds
+    advance(events, 40); CHECK(padLog == "2");
+    advance(events, 500); CHECK(padLog == "22");                           // first repeat after 500 ms
+    advance(events, 150); CHECK(padLog == "222");                          // then every 150 ms
+    advance(events, 300); CHECK(padLog == "22222");
+    mockKeypad(50, 55, false); advance(events, 50);
+    CHECK(padLog == "22222^2");
+    padLog.clear();                                                    // two keys: the last one repeats
+    mockKeypad(50, 54, true); advance(events, 100);
+    mockKeypad(52, 55, true); advance(events, 40 + 500);
+    CHECK(padLog == "188");
+    mockKeypad(52, 55, false); advance(events, 1000);                  // 1 is still down, but was not pressed last
+    CHECK(padLog == "188^8");
+    mockKeypad(50, 54, false); advance(events, 50);
+    events.setRepeatTiming(500, 0);                                    // no repeats: only the press
+    padLog.clear();
+    mockKeypad(50, 55, true); advance(events, 2000); mockKeypad(50, 55, false); advance(events, 50);
+    CHECK(padLog == "2^2");
+    CHECK(events.setKeypadRepeat(SIG_A, nullptr));                     // repeats off: 2 holds again
+    padLog.clear();
+    mockKeypad(50, 55, true); advance(events, 900); mockKeypad(50, 55, false); advance(events, 50);
+    CHECK(padLog == "2!2^2");
+
+    // one pin: keys A B C * on A0, 0 with no key
+    resetGlobals(); padLog.clear();
+    PulseEvents one; one.setDiagnosticsCallback(onDiag);
+    one.connect(SIG_A, padPress); one.connect(SIG_B, padRelease); one.connect(SIG_C, padHold);
+    g_analogLevel[A0] = 0;
+    CHECK(one.addAnalogKeypad(A0, "ABC*", padLevels, 0, SIG_A, SIG_B, SIG_C));
+    advance(one, 100); CHECK(padLog.empty());
+    g_analogLevel[A0] = 935; advance(one, 20);                         // B, a little off its level
+    g_analogLevel[A0] = 1000; advance(one, 10);                         // a bounce reads as A
+    g_analogLevel[A0] = 925; advance(one, 20); CHECK(padLog.empty());     // not settled yet
+    advance(one, 30); CHECK(padLog == "B");
+    g_analogLevel[A0] = 3; advance(one, 50); CHECK(padLog == "B^B");
+    g_analogLevel[A0] = 380; advance(one, 900); CHECK(padLog == "B^B*!*");
+    g_analogLevel[A0] = 0; advance(one, 50);
+    CHECK(one.setKeypadRepeat(SIG_A, "A"));
+    padLog.clear();
+    g_analogLevel[A0] = 1023; advance(one, 40 + 500 + 150); CHECK(padLog == "AAA");
+    g_analogLevel[A0] = 0; advance(one, 50); CHECK(padLog == "AAA^A");
+
+    resetGlobals(); padLog.clear();                                    // a pull-up ladder: no key reads 1023
+    static const uint16_t upLevels[3] = { 0, 330, 600 };
+    PulseEvents up; up.connect(SIG_A, padPress);
+    g_analogLevel[A1] = 1023;
+    CHECK(up.addAnalogKeypad(A1, "123", upLevels, 1023, SIG_A));
+    advance(up, 100); CHECK(padLog.empty());
+    g_analogLevel[A1] = 590; advance(up, 50); g_analogLevel[A1] = 1010; advance(up, 50);
+    g_analogLevel[A1] = 10; advance(up, 50);
+    CHECK(padLog == "31");
+
+    diagCodes.clear();                                                 // what addAnalogKeypad refuses
+    CHECK(!one.addAnalogKeypad(A0, "", padLevels, 0, SIG_A));
+    CHECK(!one.addAnalogKeypad(A0, nullptr, padLevels, 0, SIG_A));
+    CHECK(!one.addAnalogKeypad(A0, "ABC*", nullptr, 0, SIG_A));
+    CHECK(!one.addAnalogKeypad(A0, "0123456789012345678901234567890123456", padLevels, 0, SIG_A));
+    CHECK(!one.addAnalogKeypad(A0, "ABC*", padLevels, 0, 200));
+    CHECK(!one.addAnalogKeypad(A0, "ABC*", padLevels, 0, SIG_A, SIG_B, 200));
+    CHECK(!one.addKeypad(padRows, 4, padCols, 3, "123456789*0#", SIG_A, PE_NONE, 200));
+    CHECK(sawDiag(PE_DIAG_BAD_SIGNAL));
+    for (int i = 1; i < PE_MAX_KEYPADS; i++) CHECK(one.addAnalogKeypad(A0, "ABC*", padLevels, 0, SIG_A));
+    CHECK(!one.addAnalogKeypad(A0, "ABC*", padLevels, 0, SIG_A) && sawDiag(PE_DIAG_POOL_FULL));
+
+    resetGlobals(); padLog.clear();                                    // a full queue drops a repeat or hold, with a report
+    PulseEvents busy; busy.setDiagnosticsCallback(onDiag); busy.connect(SIG_A, padPress); busy.connect(SIG_C, padHold);
+    CHECK(busy.addAnalogKeypad(A0, "ABC*", padLevels, 0, SIG_A, PE_NONE, SIG_C));
+    CHECK(busy.setKeypadRepeat(SIG_A, "A"));
+    g_analogLevel[A0] = 1023; advance(busy, 40); CHECK(padLog == "A");
+    g_millis += 600;                                                   // a repeat is due, but the queue is full
+    while (busy.emit(SIG_D)) {}
+    diagCodes.clear(); busy.update(); CHECK(sawDiag(PE_DIAG_QUEUE_FULL) && padLog == "A");
+    advance(busy, 50); g_analogLevel[A0] = 0; advance(busy, 50);
+    g_analogLevel[A0] = 377; advance(busy, 40); CHECK(padLog == "A*");
+    g_millis += 900;                                                   // a hold is due, but the queue is full
+    while (busy.emit(SIG_D)) {}
+    diagCodes.clear(); busy.update(); CHECK(sawDiag(PE_DIAG_QUEUE_FULL) && padLog == "A*");
+    g_analogLevel[A0] = 0; g_analogLevel[A1] = 0;                      // leave the pins as the other tests expect
+    CHECK(sawDiag(PE_DIAG_QUEUE_FULL));
+#else
+    SKIPPED("keypads");
+#endif
+}
+
 #if PE_ENABLE_WIDE_ARG
 static Arg lastWide;
 static void wideSlot(Arg a) { lastWide = a; cntA++; }
@@ -2150,6 +2261,7 @@ int main() {
     test_input_readers();
     test_plc_timers();
     test_keypads();
+    test_keypad_hold_and_analog();
     test_watchdogs();
     test_wide_arg();
     test_names();
